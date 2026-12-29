@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "firecrawl-developer",
+  "role": "specialist",
+  "core": true,
+  "intent": "issues",
+  "capabilities": ["issues"],
+  "key": "FIRECRAWL_API_KEY",
+  "price": 4000,
+  "medianMs": 1029,
+  "request": {
+    "method": "POST",
+    "url": "https://api.firecrawl.dev/v2/search/developer",
+    "auth": { "type": "bearer" },
+    "body": { "query": "$query", "k": 5, "types": ["issue", "pull_request"] }
+  },
+  "response": {
+    "items": "results",
+    "maxItems": 5,
+    "url": "url",
+    "title": "title",
+    "snippet": "passages.0.text"
+  }
+}

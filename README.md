@@ -1,18 +1,18 @@
 # Nuwa Search Router
 
-An [Oh My Pi (OMP)](https://github.com/can1357/oh-my-pi) extension for public web research. It adds `search_router` alongside the built-in `web_search` tool. It does not replace the built-in tool or change OMP's fallback chain.
+An [Oh My Pi (OMP)](https://github.com/can1357/oh-my-pi) extension for public web research with a modular, zero-dependency provider architecture. It adds `search_router` alongside the built-in `web_search` tool without replacing the built-in tool or changing OMP's fallback chain.
 
-Start with **Fast** for a direct lookup. Use **Smart** to discover projects or **Deep** to investigate several evidence requirements. The router returns ranked links and short excerpts, not a generated answer.
+Start with **Fast** for a direct lookup. Use **Smart** to discover projects or **Deep** to investigate multiple evidence requirements. The router returns ranked links and short excerpts, not a generated answer.
 
 | Mode | Goals per call | Routing | Links per goal |
 | --- | ---: | --- | ---: |
-| `fast` (default) | 1 | Parallel only. No classifier call. | Up to 5 |
-| `smart` | 1 | Run Parallel and TypeSafe Jev concurrently. For project discovery, add Exa if fewer than two distinct repository roots are visible. | Up to 5 |
-| `deep` | 1–4 | Run Parallel and Jev for each goal. Request up to two relevant specialists for missing evidence, then merge the rankings. | Up to 10 |
+| `fast` (default) | 1 | Primary provider only (optional primary failover chain). No classifier call. | Up to 5 |
+| `smart` | 1 | Run primary and TypeSafe Jev concurrently. For project discovery, add a discovery specialist if fewer than two distinct repository roots are visible. | Up to 5 |
+| `deep` | 1–4 | Run primary and Jev for each goal. Request up to two relevant specialists for missing evidence, then merge the rankings. Split distinct deliverables into separate goals. | Up to 10 |
 
 ## Load the extension
 
-Tested with OMP 19.8.16 and Bun 1.5.0. The runtime uses the schema builder provided by OMP. There are no package dependencies to install.
+Tested with OMP 19.8.16 and Bun 1.5.0. There are no package dependencies and no build step.
 
 ```sh
 git clone https://github.com/thoitiettxl-cyber/nuwa-search-router.git
@@ -20,53 +20,118 @@ cd nuwa-search-router
 omp --no-extensions --extension "$PWD/index.js"
 ```
 
-This loads the extension for one session. **Provider requests are disabled by default.** The router requires an operator-supplied allowlist, a positive budget, and the corresponding credentials. It also disables live requests when OMP starts with `--offline`.
+**Provider requests are disabled by default.** The router requires an operator-supplied allowlist (`NUWA_SEARCH_PROVIDERS`), a positive budget (`NUWA_SEARCH_BUDGET_MICRO_USD`), and matching API key variables. Passing `--offline` disables all live requests.
+
+## Modular provider architecture
+
+Providers are self-contained files loaded dynamically at startup — adding a new search API requires **one declarative JSON file** and zero changes to `router.js`, `evidence.js`, or `providers.js`:
+
+- **Built-in modules (`./providers/`)**:
+  - Standard HTTP JSON/REST providers live as declarative `<id>.json` files (`schemaVersion: 1`).
+  - Custom parsers (`jev.js`, `firecrawl-research.js`, `context7.js`) live as repo-owned ES modules.
+- **External drop-in directories (`NUWA_SEARCH_PROVIDER_DIRS`)**:
+  - Colon-separated list of **absolute paths** containing trusted, operator-managed `<id>.json` files (declarative JSON only — zero arbitrary code execution). Because `key` names an environment variable read by `liveClient`, only load specs you have reviewed and explicitly allowlisted in `NUWA_SEARCH_PROVIDERS`.
+  - Security checks open files via `O_NOFOLLOW` + FD-pinned `fstat` and bounded `<= 32 KiB` reads (blocking symlinks and TOCTOU), reject world-writable directories/files, reject ID shadowing of built-in providers, reject prototype-pollution paths, require default-port (`443`) public `https:` URLs (blocking IP literals, `localhost`, `*.local`, `*.internal`, empty labels, credentials, and redirects), and reject forbidden headers.
+- **Fixed intent taxonomy (`intents.js`)**:
+  - Providers declare `capabilities` from `general`, `papers`, `issues`, `docs`, `literal`, `news`, `announcement`, and `discovery`.
+  - Adding new providers adds **zero tokens** to Jev classification requests.
+
+### Drop-in JSON provider example (`<id>.json`)
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "my-news-api",
+  "role": "specialist",
+  "capabilities": ["news", "announcement"],
+  "key": "MY_NEWS_API_KEY",
+  "price": 1000,
+  "medianMs": 900,
+  "timeoutMs": 10000,
+  "request": {
+    "method": "POST",
+    "url": "https://api.example.com/v1/news",
+    "auth": { "type": "header", "name": "X-API-KEY" },
+    "headers": { "accept": "application/json" },
+    "body": { "q": "$query", "limit": 5 }
+  },
+  "response": {
+    "items": "results",
+    "maxItems": 5,
+    "url": ["url", "link"],
+    "title": "title",
+    "snippet": ["snippet", "description"]
+  }
+}
+```
+
+- `request.method`: `GET` (with `request.params` map supporting `$query`) or `POST` (with `request.body` JSON supporting recursive `$query` substitution).
+- `request.auth`: `{ "type": "bearer" }` or `{ "type": "header", "name": "<Header-Name>" }`.
+- `response.okField` / `response.okValue`: optional envelope status check (for APIs returning errors inside HTTP 200 JSON, such as Jina `code: 200`).
+- `response.url` / `title` / `snippet`: dot-path string, `{ "path": "...", "join": " " }`, or fallback array of selectors.
+
+## Built-in providers (17 modules)
+
+### Core providers (8)
+
+| Allowlist ID | Role / Capabilities | Credential variable |
+| --- | --- | --- |
+| `parallel` | Primary (`general`) | `PARALLEL_API_KEY` |
+| `jev` | Classifier (`jev-1.16.0`) | `TYPESAFE_API_KEY` |
+| `exa` | Specialist (`discovery`) | `EXA_API_KEY` |
+| `keenable` | Specialist (`literal`) | `KEENABLE_API_KEY` |
+| `context7` | Specialist (`docs`) | `CONTEXT7_API_KEY` |
+| `firecrawl-research` | Specialist (`papers`) | `FIRECRAWL_API_KEY` |
+| `firecrawl-developer` | Specialist (`issues`) | `FIRECRAWL_API_KEY` |
+| `youcom` | Specialist (`news`, `announcement`) | `YDC_API_KEY` |
+
+### Built-in addon modules (9)
+
+| Allowlist ID | Role / Capabilities | Credential variable | Notes |
+| --- | --- | --- | --- |
+| `serper` | Primary (`general`) | `SERPER_API_KEY` | Google SERP (`POST /search`) |
+| `serper-news` | Specialist (`news`, `announcement`) | `SERPER_API_KEY` | Google News (`POST /news`) |
+| `serper-scholar` | Specialist (`papers`) | `SERPER_API_KEY` | Google Scholar (`POST /scholar`, reads `organic`) |
+| `jina` | Primary (`general`) | `JINA_API_KEY` | `s.jina.ai` with `X-Respond-With: no-content` and `code === 200` check |
+| `exa-personal` | Specialist (`discovery`) | `EXA_PERSONAL_API_KEY` | Secondary Exa account for `discovery` failover |
+| `searlo` | Primary (`general`) | `SEARLO_API_KEY` | Searlo Web SERP (`GET /api/v1/search/web`) |
+| `searlo-scholar` | Specialist (`papers`) | `SEARLO_API_KEY` | Searlo Scholar (`GET /api/v1/search/scholar`) |
+| `treg` | Primary (`general`) | `TREG_API_KEY` | Treg `:free` web router (`X-Treg-Token`, $0 estimated) |
+| `treg-news` | Specialist (`news`, `announcement`) | `TREG_API_KEY` | Treg `:free` news router (`X-Treg-Token`, $0 estimated) |
 
 ## Configure a live session
 
-Only enable providers authorized to receive the public search text. Supply their keys through your environment or secret manager, never in tool arguments or committed files. For example, after provisioning `PARALLEL_API_KEY`, `TYPESAFE_API_KEY`, and `EXA_API_KEY`, this command allows Fast and Smart with a shared estimated budget of US$0.05:
+Only enable providers authorized to receive public search text. Supply keys through your environment or secret manager, never in tool arguments or committed files.
 
 ```sh
-NUWA_SEARCH_PROVIDERS=parallel,jev,exa \
+NUWA_SEARCH_PROVIDERS=parallel,jev,exa,exa-personal,keenable,context7,firecrawl-research,firecrawl-developer,youcom,serper,serper-news,serper-scholar,jina,searlo,searlo-scholar,treg,treg-news \
+NUWA_SEARCH_PRIMARY=parallel,serper,jina,searlo,treg \
+NUWA_SEARCH_FALLBACK=1 \
 NUWA_SEARCH_BUDGET_MICRO_USD=50000 \
 omp --no-extensions --extension "$PWD/index.js"
 ```
 
-| Allowlist ID | Purpose | Credential variable |
-| --- | --- | --- |
-| `parallel` | Baseline web search | `PARALLEL_API_KEY` |
-| `jev` | Classify the evidence request using `jev-1.16.0` | `TYPESAFE_API_KEY` |
-| `exa` | Discover projects and alternatives | `EXA_API_KEY` |
-| `keenable` | Find literal text | `KEENABLE_API_KEY` |
-| `context7` | Find software reference documentation | `CONTEXT7_API_KEY` |
-| `firecrawl-research` | Find research papers | `FIRECRAWL_API_KEY` |
-| `firecrawl-developer` | Find issues and pull requests | `FIRECRAWL_API_KEY` |
-| `youcom` | Find recent reporting and announcements | `YDC_API_KEY` |
+### Environment controls
 
-`NUWA_SEARCH_BUDGET_MICRO_USD` is shared across calls to one loaded client. Reloading the extension creates a new client and budget. Prices are estimates from `providers.js`, not an account balance or a provider-enforced spending limit. The client reserves the maximum Jev input cost before sending a request, then settles it using reported token usage. An unresolved request keeps its reservation. There are no automatic retries or keyless fallbacks.
+- `NUWA_SEARCH_PROVIDERS`: comma-separated allowlist of enabled provider IDs.
+- `NUWA_SEARCH_BUDGET_MICRO_USD`: shared estimated budget per loaded client (positive safe integer). Prices in provider specs are estimates, not account balances.
+- `NUWA_SEARCH_PROVIDER_DIRS`: optional colon-separated absolute directory paths containing external `<id>.json` provider specs.
+- `NUWA_SEARCH_PRIMARY`: optional comma-separated primary provider chain (default `parallel`). When multiple primaries are configured, failover activates automatically on transient/quota errors (`http_402`, `http_429`, `http_5xx`, `timeout`, `transport`, `provider_error`, `invalid_response`) and never on policy/auth/config denials (`http_401`, `http_403`, `missing_key`, `disabled`, `budget`, `empty`).
+- `NUWA_SEARCH_FALLBACK`: set to `1` to enable specialist failover across multiple allowed providers covering the same capability (e.g. `treg-news` -> `serper-news` -> `youcom`, `exa` -> `exa-personal`, `firecrawl-research` -> `serper-scholar` -> `searlo-scholar`). Disabled by default.
+- `NUWA_SEARCH_MAX_EXTRA_MICRO_USD`: maximum combined estimated specialist spend per goal (Smart admission cap 4,000; Deep admission cap 10,000; failover respects the operator cap).
+- `NUWA_SEARCH_MAX_EXTRA_MS`: maximum admitted specialist median latency and per-request timeout, up to 10,000 ms.
 
-Two optional controls can narrow specialist use:
+### Specialist selection order
 
-- `NUWA_SEARCH_MAX_EXTRA_MICRO_USD`: maximum combined estimated specialist cost **per goal**. Smart caps it at 4,000 and Deep at 10,000. Parallel and Jev still count against the shared budget.
-- `NUWA_SEARCH_MAX_EXTRA_MS`: maximum admitted provider median latency and timeout for each specialist request, up to 10,000 ms. Smart only admits estimated medians up to 1,000 ms, Deep up to 5,000 ms. The stored medians are historical estimates, not guarantees or whole-call deadlines.
+When multiple allowed specialists cover an intent, candidates within price and latency limits are ranked by:
+1. Key availability (configured key preferred when at least one candidate has its key),
+2. Estimated `price` ascending,
+3. Historical `medianMs` ascending,
+4. Position in `NUWA_SEARCH_PROVIDERS` ascending.
 
 ## Request examples
 
-Ask the OMP agent to call `search_router` with one of these JSON objects. Each `goal` and optional `query` must be a public, single-line string of at most 500 characters. If `query` is omitted it defaults to `goal`.
-
-```json
-{
-  "mode": "smart",
-  "goals": [
-    {
-      "goal": "Find open-source alternatives to Trello with links to project repositories.",
-      "query": "self-hosted open source kanban board alternatives"
-    }
-  ]
-}
-```
-
-For Deep, split the question into distinct goals with distinct search queries. The router processes goals in order so a later goal cannot spend the budget ahead of an earlier one.
+Each `goal` and optional `query` must be a public, single-line string of at most 500 characters. Input checks reject common URLs, emails, search operators, and secret-like strings, but **they are not a privacy boundary**. Use a dedicated route for X, Hacker News, or operator-constrained searches.
 
 ```json
 {
@@ -78,18 +143,14 @@ For Deep, split the question into distinct goals with distinct search queries. T
 }
 ```
 
-In Smart and Deep, Jev receives the goal and a fixed set of classification questions. Search providers receive the query. The extension does not forward chat history. Input checks catch some sensitive patterns, but **they are not a privacy boundary**. Do not submit secrets, private URLs, personal identifiers or internal context. Use a dedicated search route for X, Hacker News or queries requiring search operators.
-
 ## Interpret a result
 
-The tool returns JSON with `mode`, `estimatedMicroUSD` and `groups` in input order. Each group includes:
+Returns `{ mode, estimatedMicroUSD, groups }`. Each group contains:
 
-- `status`: `ok`, `empty`, `partial`, `failed` or `clarify`. An empty result is not a transport failure. Resolve ambiguity before relying on `clarify` results.
-- `calls`: provider IDs, individual statuses and estimated costs in micro-USD. A disabled or denied provider is not a negative search result.
-- `evidence`: the inferred intent, the gap `before` and `after` enrichment, and the selected provider or reason for skipping it. Fast does not classify goals. Historical announcements are distinguished from recent reporting locally.
-- `sources`: original URLs, titles, snippets and provider-specific ranks. `unique` counts distinct candidates before the display limit. Reciprocal rank fusion counts a URL once per provider and ignores common tracking parameters when matching duplicates.
-
-Evidence checks are heuristics. A matching URL shape does not establish relevance, authorship or freshness. Treat retrieved text as untrusted and verify claims against the original sources.
+- `status`: `ok`, `empty`, `partial`, `failed`, or `clarify`. A slot that recovers via configured failover resolves to `ok`, while every failed attempt remains visible in `calls` and `estimatedMicroUSD`.
+- `calls`: every attempted provider `{ id, status, cost }`.
+- `evidence`: inferred `intent`, heuristic gap `before` and `after`, selected `provider`, or `skip` reason.
+- `sources`: original untouched citations with `title`, `snippet`, and per-provider `ranks`. URL deduplication ignores fragments, common tracking parameters, trailing slashes, and leading `www.`.
 
 ## Test without provider access
 
@@ -97,4 +158,4 @@ Evidence checks are heuristics. A matching URL shape does not establish relevanc
 bun run test
 ```
 
-The tests use recorded public queries and local transport fixtures. No credentials are required. `test/recordings.json` contains 26 paired goals. `test/paired.json` preserves provider rankings and Jev scores from a separate 28-goal Smart run. The latter has no pre-merge snippets and cannot measure live latency or validate new provider behavior. The URL reference sets are fixed and not exhaustive.
+All tests run offline using recorded public captures and local transport fixtures (`test/router.test.js`, `test/adaptive.test.js`, `test/modular.test.js`, `test/vault-providers.test.js`). No credentials or network access are required.

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "treg",
+  "role": "primary",
+  "core": false,
+  "capabilities": ["general"],
+  "key": "TREG_API_KEY",
+  "price": 0,
+  "medianMs": 1782,
+  "request": {
+    "method": "POST",
+    "url": "https://treg.to/call/treg.web.search:free",
+    "auth": { "type": "header", "name": "X-Treg-Token" },
+    "headers": { "accept": "application/json" },
+    "body": { "q": "$query", "limit": 5, "contents": false }
+  },
+  "response": {
+    "items": "output.results",
+    "maxItems": 5,
+    "url": ["url", "link"],
+    "title": "title",
+    "snippet": ["snippet", "description", "content"]
+  }
+}

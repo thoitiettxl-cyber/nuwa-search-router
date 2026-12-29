@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "youcom",
+  "role": "specialist",
+  "core": true,
+  "intent": "news",
+  "capabilities": ["news", "announcement"],
+  "key": "YDC_API_KEY",
+  "price": 5000,
+  "medianMs": 1396,
+  "request": {
+    "method": "POST",
+    "url": "https://ydc-index.io/v1/search",
+    "auth": { "type": "header", "name": "x-api-key" },
+    "body": { "query": "$query", "count": 5 }
+  },
+  "response": {
+    "items": "results.web",
+    "maxItems": 5,
+    "url": "url",
+    "title": "title",
+    "snippet": [{ "path": "snippets", "join": " " }, "description"]
+  }
+}

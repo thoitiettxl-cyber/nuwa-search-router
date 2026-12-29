@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "keenable",
+  "role": "specialist",
+  "core": true,
+  "intent": "literal",
+  "capabilities": ["literal"],
+  "key": "KEENABLE_API_KEY",
+  "price": 4000,
+  "medianMs": 524,
+  "request": {
+    "method": "POST",
+    "url": "https://api.keenable.ai/v1/search",
+    "auth": { "type": "header", "name": "x-api-key" },
+    "body": { "query": "$query", "max_results": 5 }
+  },
+  "response": {
+    "items": "results",
+    "maxItems": 5,
+    "url": "url",
+    "title": "title",
+    "snippet": "snippet"
+  }
+}

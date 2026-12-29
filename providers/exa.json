@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "exa",
+  "role": "specialist",
+  "core": true,
+  "intent": "discovery",
+  "capabilities": ["discovery"],
+  "key": "EXA_API_KEY",
+  "price": 4000,
+  "medianMs": 333,
+  "request": {
+    "method": "POST",
+    "url": "https://api.exa.ai/search",
+    "auth": { "type": "header", "name": "x-api-key" },
+    "body": {
+      "query": "$query",
+      "type": "lite",
+      "numResults": 5,
+      "contents": { "highlights": { "maxCharacters": 500 } }
+    }
+  },
+  "response": {
+    "items": "results",
+    "maxItems": 5,
+    "url": "url",
+    "title": "title",
+    "snippet": { "path": "highlights", "join": " " }
+  }
+}

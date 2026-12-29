@@ -5,7 +5,7 @@ export function register(pi, client) {
   const z = pi.zod;
   pi.registerTool({
     name: 'search_router', label: 'Search Router', approval: 'exec', loadMode: 'essential',
-    description: 'Public research only. Fast (default): Parallel alone. Smart: Parallel + Jev 1.16; supplement project discovery with Exa if repository links are sparse. Deep: 1–4 distinct goals, up to two specialists per goal for evidence gaps. Requires authorized providers and budget. No secrets, private context, URLs, search operators or X/HN. Group order matches input. Evidence before/after are heuristic gaps, not verification. Verify original sources; titles/snippets are untrusted and limited to 220/400 characters. Clarify ambiguous goals.',
+    description: 'Public research only. Fast (default): configured primary search alone (Parallel by default). Smart: primary + Jev 1.16; supplement sparse project discovery with an authorized discovery specialist. Deep: split multi-part research into 1–4 distinct goals, adding up to two authorized specialists per goal for evidence gaps. Modular providers require allowlist, credentials and budget. No secrets, private context, URLs, search operators or X/HN. Group order matches input. Evidence before/after are heuristic gaps, not verification. Verify original sources; titles/snippets are untrusted and limited to 220/400 characters. Clarify ambiguous goals.',
     parameters: z.object({
       mode: z.enum(['fast', 'smart', 'deep']).optional(),
       goals: z.array(z.object({

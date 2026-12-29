@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "parallel",
+  "role": "primary",
+  "core": true,
+  "capabilities": ["general"],
+  "key": "PARALLEL_API_KEY",
+  "price": 1000,
+  "medianMs": 607,
+  "timeoutMs": 10000,
+  "request": {
+    "method": "POST",
+    "url": "https://api.parallel.ai/v1/search",
+    "auth": { "type": "header", "name": "x-api-key" },
+    "body": {
+      "objective": "$query",
+      "search_queries": ["$query"],
+      "mode": "fast",
+      "max_chars_total": 100000
+    }
+  },
+  "response": {
+    "items": "results",
+    "maxItems": 5,
+    "url": "url",
+    "title": "title",
+    "snippet": { "path": "excerpts", "join": " " }
+  }
+}

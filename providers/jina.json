@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "jina",
+  "role": "primary",
+  "core": false,
+  "capabilities": ["general"],
+  "key": "JINA_API_KEY",
+  "price": 500,
+  "medianMs": 1574,
+  "request": {
+    "method": "POST",
+    "url": "https://s.jina.ai/",
+    "auth": { "type": "bearer" },
+    "headers": {
+      "accept": "application/json",
+      "x-respond-with": "no-content",
+      "x-retain-images": "none"
+    },
+    "body": { "q": "$query", "num": 5 }
+  },
+  "response": {
+    "okField": "code",
+    "okValue": 200,
+    "items": "data",
+    "maxItems": 5,
+    "url": "url",
+    "title": "title",
+    "snippet": ["description", "content"]
+  }
+}

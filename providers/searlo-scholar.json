@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "searlo-scholar",
+  "role": "specialist",
+  "core": false,
+  "capabilities": ["papers"],
+  "key": "SEARLO_API_KEY",
+  "price": 1000,
+  "medianMs": 4303,
+  "request": {
+    "method": "GET",
+    "url": "https://api.searlo.tech/api/v1/search/scholar",
+    "auth": { "type": "header", "name": "x-api-key" },
+    "headers": { "accept": "application/json" },
+    "params": { "q": "$query", "limit": "5" }
+  },
+  "response": {
+    "items": "organic",
+    "maxItems": 5,
+    "url": "link",
+    "title": "title",
+    "snippet": ["snippet", "publication"]
+  }
+}

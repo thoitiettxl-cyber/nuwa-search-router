@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "serper",
+  "role": "primary",
+  "core": false,
+  "capabilities": ["general"],
+  "key": "SERPER_API_KEY",
+  "price": 1000,
+  "medianMs": 1432,
+  "request": {
+    "method": "POST",
+    "url": "https://google.serper.dev/search",
+    "auth": { "type": "header", "name": "X-API-KEY" },
+    "body": { "q": "$query", "num": 5 }
+  },
+  "response": {
+    "items": "organic",
+    "maxItems": 5,
+    "url": "link",
+    "title": "title",
+    "snippet": "snippet"
+  }
+}

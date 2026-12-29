@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "serper-scholar",
+  "role": "specialist",
+  "core": false,
+  "capabilities": ["papers"],
+  "key": "SERPER_API_KEY",
+  "price": 1000,
+  "medianMs": 2134,
+  "request": {
+    "method": "POST",
+    "url": "https://google.serper.dev/scholar",
+    "auth": { "type": "header", "name": "X-API-KEY" },
+    "body": { "q": "$query", "num": 5 }
+  },
+  "response": {
+    "items": "organic",
+    "maxItems": 5,
+    "url": "link",
+    "title": "title",
+    "snippet": ["snippet", "publicationInfo"]
+  }
+}

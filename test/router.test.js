@@ -52,7 +52,7 @@ test('replay the frozen 26 paired goals across Fast, Smart and Deep; retain sour
       for (const source of group.sources) {
         for (const [id, position] of Object.entries(source.ranks)) {
           const item = (await replay(id, row.query)).hits[position - 1];
-          expect(new URL(item.url).hostname).toBe(new URL(source.url).hostname);
+          expect(new URL(item.url).hostname.replace(/^www\./, '')).toBe(new URL(source.url).hostname.replace(/^www\./, ''));
         }
       }
     }

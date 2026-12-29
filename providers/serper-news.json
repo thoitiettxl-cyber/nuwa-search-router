@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "serper-news",
+  "role": "specialist",
+  "core": false,
+  "capabilities": ["news", "announcement"],
+  "key": "SERPER_API_KEY",
+  "price": 1000,
+  "medianMs": 2411,
+  "request": {
+    "method": "POST",
+    "url": "https://google.serper.dev/news",
+    "auth": { "type": "header", "name": "X-API-KEY" },
+    "body": { "q": "$query", "num": 5 }
+  },
+  "response": {
+    "items": "news",
+    "maxItems": 5,
+    "url": "link",
+    "title": "title",
+    "snippet": "snippet"
+  }
+}
