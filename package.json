@@ -1,0 +1,8 @@
+{
+  "name": "nuwa-search-router",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "omp": { "extensions": ["./index.js"] },
+  "scripts": { "test": "bun test ./test/router.test.js ./test/adaptive.test.js" }
+}
