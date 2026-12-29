@@ -1,4 +1,4 @@
-import { classify, gap, isFailoverStatus, planExtras } from './evidence.js';
+import { classify, gap, isFailoverStatus, isPrimaryFailoverStatus, planExtras, PRIMARY_AUTH_FAILOVER_STATUSES } from './evidence.js';
 
 const LIMITS = { fast: 1, smart: 1, deep: 4 };
 
@@ -63,14 +63,27 @@ function fuse(responses, limit) {
 
 async function runPrimary(primaries, query, call, signal) {
   const attempts = [];
+  const warnings = [];
+  const hasKey = typeof call.hasKey === 'function' ? call.hasKey : null;
+  const anyKeyed = hasKey ? primaries.some(id => hasKey(id)) : false;
   let current;
   for (let i = 0; i < primaries.length; i++) {
+    const id = primaries[i];
+    if (anyKeyed && !hasKey(id)) {
+      warnings.push(`primary_missing_key:${id}`);
+      continue;
+    }
     signal?.throwIfAborted();
-    current = await call(primaries[i], query, signal);
+    current = await call(id, query, signal);
     attempts.push(current);
-    if (i + 1 >= primaries.length || !isFailoverStatus(current.status)) break;
+    if (PRIMARY_AUTH_FAILOVER_STATUSES.has(current.status)) {
+      warnings.push(`primary_auth_failed:${id}:${current.status}`);
+    } else if (current.status === 'missing_key') {
+      warnings.push(`primary_missing_key:${id}`);
+    }
+    if (i + 1 >= primaries.length || !isPrimaryFailoverStatus(current.status)) break;
   }
-  return { primary: current, attempts };
+  return { primary: current, attempts, warnings };
 }
 
 async function runDecisionFailover(decision, initialResult, backupIds, tried, extraBudget, recovered, query, call, signal) {
@@ -106,7 +119,7 @@ async function runDecisionFailover(decision, initialResult, backupIds, tried, ex
 
 async function oneGoal(mode, input, call, signal) {
   const primaries = Array.isArray(call.primaries) && call.primaries.length ? call.primaries : ['parallel'];
-  const [{ primary, attempts: primaryCalls }, judge] = await Promise.all([
+  const [{ primary, attempts: primaryCalls, warnings: primaryWarnings }, judge] = await Promise.all([
     runPrimary(primaries, input.query, call, signal),
     mode === 'fast' ? undefined : call('jev', input.goal, signal),
   ]);
@@ -190,7 +203,9 @@ async function oneGoal(mode, input, call, signal) {
   const resolved = [primary, judge, ...finalExtras].filter(Boolean);
   const degraded = resolved.some(c => c.status !== 'ok' && c.status !== 'empty');
   const status = clarify ? 'clarify' : degraded ? (merged.sources.length ? 'partial' : 'failed') : merged.sources.length ? 'ok' : 'empty';
-  return { status, calls, evidence, ...merged };
+  const group = { status, calls, evidence, ...merged };
+  if (primaryWarnings.length) group.warnings = primaryWarnings;
+  return group;
 }
 
 export async function route(request, call, signal) {

@@ -14,8 +14,17 @@ export const FAILOVER_STATUSES = Object.freeze(new Set([
   'invalid_response',
 ]));
 
+export const PRIMARY_AUTH_FAILOVER_STATUSES = Object.freeze(new Set([
+  'http_401',
+  'http_403',
+]));
+
 export function isFailoverStatus(status) {
   return typeof status === 'string' && (FAILOVER_STATUSES.has(status) || /^http_5\d\d$/.test(status));
+}
+
+export function isPrimaryFailoverStatus(status) {
+  return isFailoverStatus(status) || PRIMARY_AUTH_FAILOVER_STATUSES.has(status) || status === 'missing_key';
 }
 
 // Jev's news score means *recent reporting*. A request for a publisher's

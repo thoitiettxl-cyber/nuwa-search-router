@@ -457,6 +457,71 @@ test('routing integration: discovery specialist failover exa (http_402) -> exa-p
   );
   expect(capped.groups[0].status).toBe('partial');
   expect(capped.groups[0].calls.map(c => `${c.id}:${c.status}`)).toEqual(['parallel:ok', 'jev:ok', 'exa:http_402']);
+
+  // Deep 2-specialist goal (context7=5000 + exa=4000 = 9000): default 10000 blocks exa-personal (4000),
+  // whereas NUWA_SEARCH_MAX_EXTRA_MICRO_USD=20000 permits failover while keeping Deep admission at 10000.
+  const deepEnv = {
+    ...env,
+    NUWA_SEARCH_PROVIDERS: 'parallel,jev,context7,exa,exa-personal',
+    CONTEXT7_API_KEY: 'k-c7',
+  };
+  const makeDeepTransport = () => async (url, init) => {
+    const href = String(url);
+    if (href.includes('parallel.ai')) {
+      return jsonResponse({ results: [{ url: 'https://blog.example/overview', title: 'Overview', excerpts: ['Brief'] }] });
+    }
+    if (href.includes('typesafe.ai')) {
+      return jsonResponse(jevPayload({ docs: 0.92, discovery: 0.91, multiple: 0.90 }));
+    }
+    if (href.includes('context7.com')) {
+      return jsonResponse({
+        codeSnippets: [
+          {
+            codeId: 'https://docs.example.com/sync/api',
+            codeTitle: 'Sync Engine API Reference',
+            codeDescription: 'Official API documentation for local-first sync',
+            rank: 1,
+          },
+        ],
+        infoSnippets: [],
+      });
+    }
+    if (href === 'https://api.exa.ai/search') {
+      if (getHeader(init.headers, 'x-api-key') === 'k-exa') {
+        return jsonResponse({ error: 'rate limited' }, 429);
+      }
+      return jsonResponse({
+        results: [
+          {
+            url: 'https://github.com/org/sync-engine-a',
+            title: 'Sync Engine A',
+            highlights: ['Local-first sync'],
+          },
+          {
+            url: 'https://github.com/org/sync-engine-b',
+            title: 'Sync Engine B',
+            highlights: ['CRDT sync'],
+          },
+        ],
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const defaultDeep = await route(
+    { mode: 'deep', goals: [{ goal: 'compare local-first sync engines and their API docs' }] },
+    liveClient(deepEnv, makeDeepTransport()),
+  );
+  expect(defaultDeep.groups[0].status).toBe('partial');
+  expect(defaultDeep.groups[0].calls.map(c => `${c.id}:${c.status}`)).not.toContain('exa-personal:ok');
+
+  const raisedDeep = await route(
+    { mode: 'deep', goals: [{ goal: 'compare local-first sync engines and their API docs' }] },
+    liveClient({ ...deepEnv, NUWA_SEARCH_MAX_EXTRA_MICRO_USD: '20000' }, makeDeepTransport()),
+  );
+  expect(raisedDeep.groups[0].status).toBe('ok');
+  expect(raisedDeep.groups[0].calls.map(c => `${c.id}:${c.status}`)).toContain('exa:http_429');
+  expect(raisedDeep.groups[0].calls.map(c => `${c.id}:${c.status}`)).toContain('exa-personal:ok');
 });
 
 test('routing integration: papers specialist failover firecrawl-research (http_503) -> serper-scholar (ok)', async () => {

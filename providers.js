@@ -103,13 +103,13 @@ export function liveClient(env = {}, send = fetch) {
   let remaining = Number(env.NUWA_SEARCH_BUDGET_MICRO_USD);
   if (!Number.isSafeInteger(remaining) || remaining <= 0) remaining = 0;
   const enabled = remaining > 0 && !process.argv.includes('--offline');
-  const cap = (value, def) => {
+  const cap = (value, def, max = def) => {
     if (value === undefined) return def;
     const n = Number(value);
-    return Number.isSafeInteger(n) && n >= 0 ? Math.min(n, def) : 0;
+    return Number.isSafeInteger(n) && n >= 0 ? Math.min(n, max) : 0;
   };
   const limits = Object.freeze({
-    microUSD: cap(env.NUWA_SEARCH_MAX_EXTRA_MICRO_USD, 10000),
+    microUSD: cap(env.NUWA_SEARCH_MAX_EXTRA_MICRO_USD, 10000, 30000),
     ms: cap(env.NUWA_SEARCH_MAX_EXTRA_MS, 10000),
   });
 

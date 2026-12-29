@@ -505,7 +505,7 @@ describe('Slice 2: Modular provider engine', () => {
     expect(rTieBA.backups.get('news')).toEqual(['cheap-fast-a']);
   });
 
-  test('opt-in primary chain failover (NUWA_SEARCH_PRIMARY) fails over on transient/quota/5xx errors and never on 401/403/empty/budget/disabled', async () => {
+  test('opt-in primary chain failover (NUWA_SEARCH_PRIMARY) fails over on transient/quota/5xx, pre-skips missing_key, warns on 401/403, and never fails over on empty/budget/disabled', async () => {
     expect([...FAILOVER_STATUSES]).toEqual(['http_402', 'http_429', 'timeout', 'transport', 'provider_error', 'invalid_response']);
     expect(isFailoverStatus('http_500')).toBe(true);
     expect(isFailoverStatus('http_503')).toBe(true);
@@ -614,10 +614,55 @@ describe('Slice 2: Modular provider engine', () => {
       { id: 'backup-gen', status: 'ok', cost: 1500 },
     ]);
 
+    // Primary auth denials (http_401/http_403) MUST fail over AND emit explicit warnings
+    for (const [expectedStatus, makePrimary] of [
+      ['http_401', () => new Response('unauth', { status: 401 })],
+      ['http_403', () => new Response('forbidden', { status: 403 })],
+    ]) {
+      let backupCalled = 0;
+      const call = liveClient(baseEnv, async url => {
+        if (url.hostname === 'api.parallel.ai') return makePrimary();
+        if (url.hostname === 'backup.gen.example') {
+          backupCalled++;
+          return Response.json({
+            results: [{ url: 'https://backup.example/auth-recovered', title: 'Auth Recovered', snippet: 'Backup OK' }],
+          });
+        }
+        throw new Error('Unexpected host ' + url.hostname);
+      });
+      const res = await route({ mode: 'fast', goals: [{ goal: 'Test auth failover' }] }, call);
+      expect(backupCalled).toBe(1);
+      expect(res.groups[0].status).toBe('ok');
+      expect(res.groups[0].calls).toEqual([
+        { id: 'parallel', status: expectedStatus, cost: 1000 },
+        { id: 'backup-gen', status: 'ok', cost: 1500 },
+      ]);
+      expect(res.groups[0].warnings).toEqual([`primary_auth_failed:parallel:${expectedStatus}`]);
+    }
+
+    // Missing primary key is pre-skipped when a keyed backup primary exists, emitting explicit warning
+    {
+      const envNoParallelKey = { ...baseEnv };
+      delete envNoParallelKey.PARALLEL_API_KEY;
+      let backupCalled = 0;
+      const call = liveClient(envNoParallelKey, async url => {
+        if (url.hostname === 'backup.gen.example') {
+          backupCalled++;
+          return Response.json({
+            results: [{ url: 'https://backup.example/preskip-ok', title: 'Pre-skip OK', snippet: 'Keyed backup' }],
+          });
+        }
+        throw new Error('Unexpected host ' + url.hostname);
+      });
+      const res = await route({ mode: 'fast', goals: [{ goal: 'Test primary missing_key pre-skip' }] }, call);
+      expect(backupCalled).toBe(1);
+      expect(res.groups[0].status).toBe('ok');
+      expect(res.groups[0].calls).toEqual([{ id: 'backup-gen', status: 'ok', cost: 1500 }]);
+      expect(res.groups[0].warnings).toEqual(['primary_missing_key:parallel']);
+    }
+
     // Non-failover statuses MUST NOT call backup-gen
     const noFailoverCases = [
-      ['http_401', baseEnv, () => new Response('unauth', { status: 401 })],
-      ['http_403', baseEnv, () => new Response('forbidden', { status: 403 })],
       ['empty', baseEnv, () => Response.json({ results: [] })],
       ['budget', { ...baseEnv, NUWA_SEARCH_BUDGET_MICRO_USD: '500' }, () => { throw new Error('Should not send'); }],
       ['disabled', { ...baseEnv, NUWA_SEARCH_PROVIDERS: 'backup-gen' }, () => { throw new Error('Should not send'); }],
@@ -633,6 +678,7 @@ describe('Slice 2: Modular provider engine', () => {
       expect(backupCalled).toBe(0);
       expect(res.groups[0].calls.map(c => c.id)).toEqual(['parallel']);
       expect(res.groups[0].calls[0].status).toBe(expectedStatus);
+      expect(res.groups[0].warnings).toBeUndefined();
     }
   });
 

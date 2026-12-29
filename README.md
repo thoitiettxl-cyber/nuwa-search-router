@@ -116,9 +116,9 @@ omp --no-extensions --extension "$PWD/index.js"
 - `NUWA_SEARCH_PROVIDERS`: comma-separated allowlist of enabled provider IDs.
 - `NUWA_SEARCH_BUDGET_MICRO_USD`: shared estimated budget per loaded client (positive safe integer). Prices in provider specs are estimates, not account balances.
 - `NUWA_SEARCH_PROVIDER_DIRS`: optional colon-separated absolute directory paths containing external `<id>.json` provider specs.
-- `NUWA_SEARCH_PRIMARY`: optional comma-separated primary provider chain (default `parallel`). When multiple primaries are configured, failover activates automatically on transient/quota errors (`http_402`, `http_429`, `http_5xx`, `timeout`, `transport`, `provider_error`, `invalid_response`) and never on policy/auth/config denials (`http_401`, `http_403`, `missing_key`, `disabled`, `budget`, `empty`).
+- `NUWA_SEARCH_PRIMARY`: optional comma-separated primary provider chain (default `parallel`). When multiple primaries are configured, failover activates automatically on transient/quota errors (`http_402`, `http_429`, `http_5xx`, `timeout`, `transport`, `provider_error`, `invalid_response`), pre-skips unkeyed primaries (`missing_key`) when a later keyed primary exists, and fails over on auth denials (`http_401`, `http_403`) while emitting explicit `warnings` (`primary_missing_key:<id>`, `primary_auth_failed:<id>:<status>`) alongside the failed attempt in `calls`. Never fails over on `disabled`, `budget`, or `empty`.
 - `NUWA_SEARCH_FALLBACK`: set to `1` to enable specialist failover across multiple allowed providers covering the same capability (e.g. `treg-news` -> `serper-news` -> `youcom`, `exa` -> `exa-personal`, `firecrawl-research` -> `serper-scholar` -> `searlo-scholar`). Disabled by default.
-- `NUWA_SEARCH_MAX_EXTRA_MICRO_USD`: maximum combined estimated specialist spend per goal (Smart admission cap 4,000; Deep admission cap 10,000; failover respects the operator cap).
+- `NUWA_SEARCH_MAX_EXTRA_MICRO_USD`: maximum combined estimated specialist spend per goal (default 10,000, configurable up to 30,000 to provide 2-specialist `deep` failover headroom; Smart admission stays capped at 4,000 and Deep admission at 10,000).
 - `NUWA_SEARCH_MAX_EXTRA_MS`: maximum admitted specialist median latency and per-request timeout, up to 10,000 ms.
 
 ### Specialist selection order
@@ -149,6 +149,7 @@ Returns `{ mode, estimatedMicroUSD, groups }`. Each group contains:
 
 - `status`: `ok`, `empty`, `partial`, `failed`, or `clarify`. A slot that recovers via configured failover resolves to `ok`, while every failed attempt remains visible in `calls` and `estimatedMicroUSD`.
 - `calls`: every attempted provider `{ id, status, cost }`.
+- `warnings`: optional array present when primary chain pre-skipped an unkeyed primary (`primary_missing_key:<id>`) or failed over after an auth denial (`primary_auth_failed:<id>:<status>`).
 - `evidence`: inferred `intent`, heuristic gap `before` and `after`, selected `provider`, or `skip` reason.
 - `sources`: original untouched citations with `title`, `snippet`, and per-provider `ranks`. URL deduplication ignores fragments, common tracking parameters, trailing slashes, and leading `www.`.
 
@@ -156,6 +157,12 @@ Returns `{ mode, estimatedMicroUSD, groups }`. Each group contains:
 
 ```sh
 bun run test
+```
+
+On Nuwa (where standalone `bun` is not on `PATH`), run the offline test suite using OMP's embedded Bun runtime:
+
+```sh
+BUN_BE_BUN=1 /usr/local/bin/omp test ./test/router.test.js ./test/adaptive.test.js ./test/modular.test.js ./test/vault-providers.test.js
 ```
 
 All tests run offline using recorded public captures and local transport fixtures (`test/router.test.js`, `test/adaptive.test.js`, `test/modular.test.js`, `test/vault-providers.test.js`). No credentials or network access are required.
