@@ -6,8 +6,8 @@ Start with **Fast** for a direct lookup. Use **Smart** to discover projects or *
 
 | Mode | Goals per call | Routing | Links per goal |
 | --- | ---: | --- | ---: |
-| `fast` (default) | 1 | Primary provider only (optional primary failover chain). No classifier call. | Up to 5 |
-| `smart` | 1 | Run primary and TypeSafe Jev concurrently. For project discovery, add a discovery specialist if fewer than two distinct repository roots are visible. | Up to 5 |
+| `fast` (default) | 1–4 | Primary provider only (optional primary failover chain) for each goal. No classifier call. | Up to 5 |
+| `smart` | 1–4 | Run primary and TypeSafe Jev concurrently for each goal. For project discovery, add a discovery specialist if fewer than two distinct repository roots are visible. | Up to 5 |
 | `deep` | 1–4 | Run primary and Jev for each goal. Request up to two relevant specialists for missing evidence, then merge the rankings. Split distinct deliverables into separate goals. | Up to 10 |
 
 ## Load the extension

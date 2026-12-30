@@ -1,10 +1,10 @@
 import { classify, gap, isFailoverStatus, isPrimaryFailoverStatus, planExtras, PRIMARY_AUTH_FAILOVER_STATUSES } from './evidence.js';
 
-const LIMITS = { fast: 1, smart: 1, deep: 4 };
+const LIMITS = { fast: 4, smart: 4, deep: 4 };
 
 function validate({ mode = 'fast', goals }) {
   if (!Object.hasOwn(LIMITS, mode) || !Array.isArray(goals) || !goals.length || goals.length > LIMITS[mode]) {
-    throw new RangeError('Use one goal for fast/smart or 1–4 explicit goals for deep.');
+    throw new RangeError('Use mode fast, smart or deep with 1–4 explicit goals.');
   }
   const checked = goals.map(({ goal, query = goal }) => {
     for (const s of [goal, query]) {
@@ -13,7 +13,7 @@ function validate({ mode = 'fast', goals }) {
         throw new RangeError('Do not submit URLs, private identifiers or credentials.');
       }
       if (/(?:^|\s)-?(?:site|from|after|before|inurl|intitle|filetype):|\b(?:x\.com|twitter\.com|news\.ycombinator\.com)\b/i.test(s)) {
-        throw new RangeError('Use the native search route for constrained or dedicated social searches.');
+        throw new RangeError('Use a dedicated route (web_search for operators/HN, or X routes per search-playbook) instead of search_router.');
       }
     }
     return { goal: goal.trim(), query: query.trim() };

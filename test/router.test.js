@@ -118,11 +118,43 @@ test('dedup URL tracking/anchors, preserve citation, semantic IDs, provenance an
   expect(g.sources[0].ranks).toEqual({ exa: 2, parallel: 1 });
 });
 
+test('Fast and Smart accept 1–4 distinct goals, preserve order, and keep mode routing rules per goal', async () => {
+  const fastSeen = [];
+  const fastRes = await route(request('fast', '01', '02', '03', '04'), async (id, query) => {
+    fastSeen.push([id, query]);
+    return replay(id, query);
+  });
+  expect(fastRes.mode).toBe('fast');
+  expect(fastRes.groups).toHaveLength(4);
+  expect(fastSeen).toEqual(['01', '02', '03', '04'].map(id => ['parallel', at(id).query]));
+  expect(fastRes.groups.map(ids)).toEqual([['parallel'], ['parallel'], ['parallel'], ['parallel']]);
+
+  const smartRes = await route(request('smart', '02', '06'), replay);
+  expect(smartRes.mode).toBe('smart');
+  expect(smartRes.groups).toHaveLength(2);
+  expect(ids(smartRes.groups[0])).toEqual(['parallel', 'jev']);
+  expect(ids(smartRes.groups[1])).toEqual(['parallel', 'jev', 'exa']);
+  expect(smartRes.estimatedMicroUSD).toBe(
+    smartRes.groups.reduce((sum, g) => g.calls.reduce((n, c) => n + c.cost, sum), 0),
+  );
+});
+
 test('validate the whole request before sending the first goal; reject secrets, pinned searches and bad counts', async () => {
   for (const goal of ['','   ','x'.repeat(501),'https://private.local/a','token=private','site:example.org paper','from:example news','Bearer private','alice@example.org']) {
     await rejects(route({ mode: 'deep', goals: [...input('01'), { goal }] }, unexpected), RangeError);
   }
-  for (const value of [request('other','01'),request('smart','02','03'),request('deep','01','02','03','04','05'),request('deep','03','03'),request('fast')]) {
+  for (const value of [
+    request('other', '01'),
+    request('fast', '01', '02', '03', '04', '05'),
+    request('smart', '01', '02', '03', '04', '05'),
+    request('deep', '01', '02', '03', '04', '05'),
+    request('fast', '03', '03'),
+    request('smart', '03', '03'),
+    request('deep', '03', '03'),
+    request('fast'),
+    request('smart'),
+    request('deep'),
+  ]) {
     await rejects(route(value, unexpected), RangeError);
   }
 });

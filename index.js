@@ -5,13 +5,13 @@ export function register(pi, client) {
   const z = pi.zod;
   pi.registerTool({
     name: 'search_router', label: 'Search Router', approval: 'exec', loadMode: 'essential',
-    description: 'Public research only. Fast (default): configured primary search alone (Parallel by default). Smart: primary + Jev 1.16; supplement sparse project discovery with an authorized discovery specialist. Deep: split multi-part research into 1–4 distinct goals, adding up to two authorized specialists per goal for evidence gaps. Modular providers require allowlist, credentials and budget. No secrets, private context, URLs, search operators or X/HN. Group order matches input. Evidence before/after are heuristic gaps, not verification. Verify original sources; titles/snippets are untrusted and limited to 220/400 characters. Clarify ambiguous goals.',
+    description: 'Public research only. All modes accept 1–4 distinct goals per call. Fast (default): configured primary search alone (Parallel by default). Smart: primary + Jev 1.16; supplement sparse project discovery with an authorized discovery specialist. Deep: multi-part or evidence-sensitive research, adding up to two authorized specialists per goal for evidence gaps. Modular providers require allowlist, credentials and budget. No secrets, private context, URLs, search operators or X/HN. Group order matches input. Evidence before/after are heuristic gaps, not verification. Verify original sources; titles/snippets are untrusted and limited to 220/400 characters. Clarify ambiguous goals.',
     parameters: z.object({
       mode: z.enum(['fast', 'smart', 'deep']).optional(),
       goals: z.array(z.object({
         goal: z.string().describe('Single public evidence requirement, up to 500 characters. Smart and Deep send this text to Jev.'),
         query: z.string().optional().describe('Optional public search keywords, otherwise goal is used.'),
-      })),
+      })).min(1).max(4).describe('1–4 distinct public goals per call (supported in fast, smart, and deep).'),
     }),
     async execute(_id, params, signal) {
       const result = await route(params, client, signal);
