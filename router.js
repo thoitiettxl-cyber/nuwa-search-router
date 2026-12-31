@@ -1,6 +1,26 @@
 import { classify, gap, isFailoverStatus, isPrimaryFailoverStatus, planExtras, PRIMARY_AUTH_FAILOVER_STATUSES } from './evidence.js';
 
 const LIMITS = { fast: 4, smart: 4, deep: 4 };
+const FRESH_CUE = /(?<![\p{L}\p{N}_])(?:today|yesterday|latest|breaking news|just released|recent updates?|as of now|(?:past|last)\s+\d+\s+(?:hours?|days?)|hôm nay|hôm qua|mới nhất|vừa công bố|vừa phát hành|vừa ra mắt|tin nóng|hiện tại|(?:\d+\s+(?:giờ|ngày)|tuần)\s+(?:vừa\s+)?qua)(?![\p{L}\p{N}_])/iu;
+const NEGATED_FRESH = /(?:\bnot\s+(?:the\s+)?latest\b|\bno\s+(?:need\s+for\s+)?latest\b|không\s+(?:cần|phải)\s+(?:thông tin\s+)?mới\s+nhất|không\s+(?:cần|phải)\s+(?:tin\s+)?nóng)/giu;
+const HISTORICAL_CUE = /(?:\b(?:in|from|during)\s+(?:19|20)\d{2}\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{4}\b|(?:tháng|năm)\s+\d{1,4}\s+năm\s+\d{4}|năm\s+\d{4})/iu;
+const EXPLICIT_NOW = /(?<![\p{L}\p{N}_])(?:today|now|as of now|hôm nay|hiện tại)(?![\p{L}\p{N}_])/iu;
+
+function isFreshInput({ goal, query }) {
+  for (const text of [goal, query]) {
+    const normalized = String(text).normalize('NFC').replace(NEGATED_FRESH, ' ');
+    if (!FRESH_CUE.test(normalized)) continue;
+    if (HISTORICAL_CUE.test(normalized) && !EXPLICIT_NOW.test(normalized)) continue;
+    return true;
+  }
+  return false;
+}
+
+function orderPrimaries(primaries, input, call) {
+  const fresh = typeof call.freshPrimary === 'string' ? call.freshPrimary.trim() : '';
+  if (!fresh || !primaries.includes(fresh) || !isFreshInput(input)) return primaries;
+  return [fresh, ...primaries.filter(id => id !== fresh)];
+}
 
 function validate({ mode = 'fast', goals }) {
   if (!Object.hasOwn(LIMITS, mode) || !Array.isArray(goals) || !goals.length || goals.length > LIMITS[mode]) {
@@ -109,7 +129,8 @@ async function runDecisionFailover(decision, initialResult, backupIds, tried, re
 }
 
 async function oneGoal(mode, input, call, signal) {
-  const primaries = Array.isArray(call.primaries) && call.primaries.length ? call.primaries : ['parallel'];
+  const configuredPrimaries = Array.isArray(call.primaries) && call.primaries.length ? call.primaries : ['parallel'];
+  const primaries = orderPrimaries(configuredPrimaries, input, call);
   const invoke = Object.assign(async (...args) => {
     try {
       return await call(...args);

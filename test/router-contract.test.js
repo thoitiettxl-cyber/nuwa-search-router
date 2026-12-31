@@ -189,6 +189,101 @@ test('exa primary fails over to parallel on error or empty', async () => {
   }
 });
 
+test('freshness cues promote the configured fresh primary across modes', async () => {
+  const fresh = [
+    'Latest OpenAI API changes',
+    'Tin công nghệ mới nhất',
+    'Changes in the last 48 hours',
+    'Thông báo trong 24 giờ qua',
+    'Find recent updates about Node.js',
+  ];
+  const nonFresh = [
+    'Apple M3 announcement October 2023',
+    'Latest Node.js release in October 2023',
+    'Best open source code review tools',
+    'Không cần thông tin mới nhất',
+    'Google AI updates December 2026',
+    'Review of Sennheiser Momentum',
+  ];
+  for (const mode of ['fast', 'smart', 'deep']) {
+    for (const goal of fresh) {
+      const seen = [];
+      const call = async id => {
+        seen.push(id);
+        if (id === 'jev') return { id, status: 'ok', cost: 0, scores: { general: 0 } };
+        return ok(id, 'https://example.org/result');
+      };
+      call.primaries = ['exa', 'parallel', 'serper'];
+      call.freshPrimary = 'parallel';
+      await route({ mode, goals: [{ goal, query: goal }] }, call);
+      expect(seen).toContain('parallel');
+      expect(seen).not.toContain('exa');
+    }
+    for (const goal of nonFresh) {
+      const seen = [];
+      const call = async id => {
+        seen.push(id);
+        if (id === 'jev') return { id, status: 'ok', cost: 0, scores: { general: 0 } };
+        return ok(id, 'https://example.org/result');
+      };
+      call.primaries = ['exa', 'parallel', 'serper'];
+      call.freshPrimary = 'parallel';
+      await route({ mode, goals: [{ goal, query: goal }] }, call);
+      expect(seen).toContain('exa');
+      expect(seen).not.toContain('parallel');
+    }
+  }
+});
+
+test('fresh cue in query alone promotes fresh primary; disabled or unknown fresh primary keeps chain', async () => {
+  const make = () => {
+    const seen = [];
+    const call = async id => {
+      seen.push(id);
+      if (id === 'jev') return { id, status: 'ok', cost: 0, scores: { general: 0 } };
+      return ok(id, 'https://example.org/result');
+    };
+    call.seen = seen;
+    call.primaries = ['exa', 'parallel'];
+    return call;
+  };
+  const fromQuery = make();
+  fromQuery.freshPrimary = 'parallel';
+  await route(request('fast', { goal: 'Find official documentation', query: 'latest Node.js release notes' }), fromQuery);
+  expect(fromQuery.seen).toContain('parallel');
+  expect(fromQuery.seen).not.toContain('exa');
+
+  const disabled = make();
+  disabled.freshPrimary = '';
+  await route(request('fast', 'Latest OpenAI API changes'), disabled);
+  expect(disabled.seen).toContain('exa');
+
+  const outside = make();
+  outside.freshPrimary = 'serper';
+  await route(request('fast', 'Latest OpenAI API changes'), outside);
+  expect(outside.seen).toContain('exa');
+});
+
+test('fresh primary falls back to the next primary on error or empty', async () => {
+  for (const failure of ['http_429', 'empty']) {
+    const seen = [];
+    const call = async id => {
+      seen.push(id);
+      if (id === 'parallel') return failure === 'empty'
+        ? { id, status: 'empty', cost: 0, hits: [] }
+        : { id, status: failure, cost: 0 };
+      if (id === 'exa') return ok(id, 'https://example.org/fallback');
+      throw new Error(`Unexpected provider ${id}`);
+    };
+    call.primaries = ['exa', 'parallel'];
+    call.freshPrimary = 'parallel';
+    const { groups: [group] } = await route(request('fast', 'Latest OpenAI API changes'), call);
+    expect(seen).toEqual(['parallel', 'exa']);
+    expect(group.status).toBe('ok');
+    expect(group.sources.map(s => s.url)).toEqual(['https://example.org/fallback']);
+  }
+});
+
 test('aborted or cancelled requests reject rather than being isolated', async () => {
   const preAborted = new AbortController();
   preAborted.abort();

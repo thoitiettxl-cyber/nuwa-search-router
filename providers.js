@@ -98,6 +98,7 @@ export function liveClient(env = {}, send = fetch) {
     .map(s => s.trim())
     .filter(Boolean);
   const primaries = Object.freeze(parsedPrimaries.length ? [...new Set(parsedPrimaries)] : ['parallel']);
+  const freshPrimary = typeof env.NUWA_SEARCH_FRESH_PRIMARY === 'string' ? env.NUWA_SEARCH_FRESH_PRIMARY.trim() : '';
   const fallback = env.NUWA_SEARCH_FALLBACK === '1';
 
   const enabled = !process.argv.includes('--offline');
@@ -204,5 +205,5 @@ export function liveClient(env = {}, send = fetch) {
       return fail('provider_error', provider.price);
     }
   };
-  return Object.assign(call, { limits, catalog, allowed, primaries, fallback, hasKey, catalogErrors });
+  return Object.assign(call, { limits, catalog, allowed, primaries, freshPrimary, fallback, hasKey, catalogErrors });
 }

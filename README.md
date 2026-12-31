@@ -106,6 +106,7 @@ Only enable providers authorized to receive public search text. Supply keys thro
 ```sh
 NUWA_SEARCH_PROVIDERS=parallel,jev,exa,exa-personal,keenable,context7,firecrawl-research,firecrawl-developer,youcom,serper,serper-news,serper-scholar,jina,searlo,searlo-scholar,treg,treg-news \
 NUWA_SEARCH_PRIMARY=exa,parallel,serper,jina,treg \
+NUWA_SEARCH_FRESH_PRIMARY=parallel \
 NUWA_SEARCH_FALLBACK=1 \
 omp --no-extensions --extension "$PWD/index.js"
 ```
@@ -116,6 +117,7 @@ omp --no-extensions --extension "$PWD/index.js"
 - `NUWA_SEARCH_BUDGET_MICRO_USD`: accepted for backward compatibility but no longer gates requests; `price` is reporting metadata only.
 - `NUWA_SEARCH_PROVIDER_DIRS`: optional colon-separated absolute directory paths containing external `<id>.json` provider specs.
 - `NUWA_SEARCH_PRIMARY`: optional comma-separated primary provider chain (default `parallel`). When multiple primaries are configured, failover activates automatically on transient/quota errors (`http_402`, `http_429`, `http_5xx`, `timeout`, `transport`, `provider_error`, `invalid_response`), empty results, and per-provider cooldowns; pre-skips unkeyed primaries (`missing_key`) when a later keyed primary exists, and fails over on auth denials (`http_401`, `http_403`) while emitting explicit `warnings` (`primary_missing_key:<id>`, `primary_auth_failed:<id>:<status>`) alongside the failed attempt in `calls`. A provider returning `Retry-After` on HTTP 429/503 is skipped with status `cooldown` and cost 0 until the cooldown expires. Never fails over on `disabled`.
+- `NUWA_SEARCH_FRESH_PRIMARY`: optional provider id to promote to the front of the primary chain for goals/queries with explicit freshness cues (`today`, `latest`, `hôm nay`, `mới nhất`, recent hour/day windows). Unset or empty disables promotion. Only an existing primary is reordered; other fallbacks keep their relative order. Applies to fast, smart and deep.
 - `NUWA_SEARCH_FALLBACK`: set to `1` to enable specialist failover across multiple allowed providers covering the same capability (e.g. `youcom` -> `treg-news` -> `serper-news` in median-latency order, `exa` -> `exa-personal`, `firecrawl-research` -> `serper-scholar` -> `searlo-scholar`). Disabled by default.
 - `NUWA_SEARCH_MAX_EXTRA_MICRO_USD`: accepted for backward compatibility but no longer gates specialist selection.
 - `NUWA_SEARCH_MAX_EXTRA_MS`: maximum admitted specialist median latency and per-request timeout, up to 10,000 ms.
