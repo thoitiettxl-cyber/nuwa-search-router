@@ -116,7 +116,7 @@ export function planExtras(mode, input, intents, sources, limits = {}, options =
     (useCatalog ? options.allowed : specialists).map((id, index) => [id, index]),
   );
   const hasKey = typeof options?.hasKey === 'function' ? options.hasKey : null;
-
+  const exclude = options?.exclude instanceof Set ? options.exclude : new Set(options?.exclude || []);
   const selected = new Set();
   const backups = new Map();
   const decisions = intents.map(intent => {
@@ -124,7 +124,7 @@ export function planExtras(mode, input, intents, sources, limits = {}, options =
     const decision = { intent, before };
     if (!before || intent === 'clarify' || intent === 'general') return decision;
     if (mode === 'smart' && intent !== 'discovery') return { ...decision, skip: 'deep_only' };
-    const candidates = pool.filter(id => catalog[id].capabilities.includes(intent));
+    const candidates = pool.filter(id => !exclude.has(id) && catalog[id].capabilities.includes(intent));
     if (!candidates.length) return { ...decision, skip: 'unsupported' };
     const fastEnough = candidates.filter(id => catalog[id].medianMs <= maxMedian);
     if (!fastEnough.length) return { ...decision, skip: 'latency_limit' };
@@ -145,7 +145,7 @@ export function planExtras(mode, input, intents, sources, limits = {}, options =
     const { price, medianMs } = catalog[provider];
     selected.add(provider);
 
-    const backupIds = ranked.slice(1).filter(id => !hasKey || hasKey(id));
+    const backupIds = ranked.slice(1).filter(id => !exclude.has(id) && (!hasKey || hasKey(id)));
     if (backupIds.length) {
       backups.set(intent, backupIds);
     }

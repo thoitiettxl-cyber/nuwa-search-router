@@ -145,6 +145,50 @@ test('specialist failover continues past an empty backup to a working backup', a
   expect(group.sources.some(s => s.url === 'https://news.example.org/working')).toBe(true);
 });
 
+test('primary provider is excluded from specialist selection and backups for the same goal', async () => {
+  const catalog = {
+    exa: { role: 'specialist', capabilities: ['discovery'], price: 4000, medianMs: 10 },
+    exaPersonal: { role: 'specialist', capabilities: ['discovery'], price: 4000, medianMs: 20 },
+    jev: { role: 'classifier', capabilities: [], price: 25, medianMs: 100 },
+  };
+  const seen = [];
+  const call = async id => {
+    seen.push(id);
+    if (id === 'exa') return ok(id, 'https://example.org/general');
+    if (id === 'jev') return { id, status: 'ok', cost: 0, scores: { discovery: 0.95 } };
+    if (id === 'exaPersonal') return ok(id, 'https://example.org/personal');
+    throw new Error(`Unexpected provider ${id}`);
+  };
+  call.catalog = catalog;
+  call.allowed = ['exa', 'exaPersonal'];
+  call.primaries = ['exa'];
+  call.fallback = true;
+
+  const { groups: [group] } = await route(request('deep', 'Find alternative open source kanban boards'), call);
+  expect(seen.filter(id => id === 'exa')).toHaveLength(1);
+  expect(group.calls.filter(c => c.id === 'exa')).toHaveLength(1);
+});
+
+test('exa primary fails over to parallel on error or empty', async () => {
+  for (const failure of ['http_429', 'empty']) {
+    const seen = [];
+    const call = async id => {
+      seen.push(id);
+      if (id === 'exa') return failure === 'empty'
+        ? { id, status: 'empty', cost: 4000, hits: [] }
+        : { id, status: failure, cost: 4000 };
+      if (id === 'parallel') return ok(id, 'https://example.org/fallback', 1000);
+      throw new Error(`Unexpected provider ${id}`);
+    };
+    call.primaries = ['exa', 'parallel'];
+
+    const { groups: [group] } = await route(request('fast', 'alpha'), call);
+    expect(group.status).toBe('ok');
+    expect(seen).toEqual(['exa', 'parallel']);
+    expect(group.sources.map(s => s.url)).toEqual(['https://example.org/fallback']);
+  }
+});
+
 test('aborted or cancelled requests reject rather than being isolated', async () => {
   const preAborted = new AbortController();
   preAborted.abort();

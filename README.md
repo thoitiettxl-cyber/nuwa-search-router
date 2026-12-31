@@ -105,7 +105,7 @@ Only enable providers authorized to receive public search text. Supply keys thro
 
 ```sh
 NUWA_SEARCH_PROVIDERS=parallel,jev,exa,exa-personal,keenable,context7,firecrawl-research,firecrawl-developer,youcom,serper,serper-news,serper-scholar,jina,searlo,searlo-scholar,treg,treg-news \
-NUWA_SEARCH_PRIMARY=parallel,serper,jina,treg \
+NUWA_SEARCH_PRIMARY=exa,parallel,serper,jina,treg \
 NUWA_SEARCH_FALLBACK=1 \
 omp --no-extensions --extension "$PWD/index.js"
 ```
@@ -126,6 +126,8 @@ When multiple allowed specialists cover an intent, candidates within the latency
 1. Key availability (configured key preferred when at least one candidate has its key),
 2. Historical `medianMs` ascending,
 3. Position in `NUWA_SEARCH_PROVIDERS` ascending.
+
+Providers already called for the same goal (including primary providers) are excluded from specialist selection and specialist backups.
 
 Price is not used for admission or ordering; `estimatedMicroUSD` remains an estimate only.
 

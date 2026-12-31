@@ -131,8 +131,9 @@ async function oneGoal(mode, input, call, signal) {
   if (judge?.scores) {
     const intents = classify(input.goal, judge.scores, mode);
     clarify = intents[0] === 'clarify';
+    const used = new Set([...primaryCalls, judge].filter(Boolean).map(c => c.id));
     const planOptions = call.catalog && call.allowed
-      ? { catalog: call.catalog, allowed: call.allowed, hasKey: call.hasKey }
+      ? { catalog: call.catalog, allowed: call.allowed, hasKey: call.hasKey, exclude: used }
       : undefined;
     const { selected, decisions, backups } = planExtras(mode, input, intents, merged.sources, call.limits, planOptions);
     if (selected.size) {
@@ -145,7 +146,7 @@ async function oneGoal(mode, input, call, signal) {
       for (const d of plannedDecisions) finalByDecision.set(d, initialById.get(d.provider));
 
       if (call.fallback === true) {
-        const tried = new Set(selected);
+        const tried = new Set([...selected, ...used]);
         const recovered = [];
         for (const d of plannedDecisions) {
           const initialResult = initialById.get(d.provider);
