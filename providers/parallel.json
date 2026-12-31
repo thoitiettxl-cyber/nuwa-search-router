@@ -13,7 +13,7 @@
     "url": "https://api.parallel.ai/v1/search",
     "auth": { "type": "header", "name": "x-api-key" },
     "body": {
-      "objective": "$query",
+      "objective": "$goal",
       "search_queries": ["$query"],
       "mode": "fast",
       "max_chars_total": 100000

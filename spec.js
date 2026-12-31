@@ -166,14 +166,17 @@ function cloneJsonTemplate(val, label, depth = 0) {
   throw new TypeError(`Invalid JSON value in ${label}`);
 }
 
-function substituteTemplate(val, query) {
-  if (typeof val === 'string') {
-    return val.includes('$query') ? val.replaceAll('$query', () => query) : val;
-  }
-  if (Array.isArray(val)) return val.map(item => substituteTemplate(item, query));
+function substituteString(template, query, goal) {
+  if (!template.includes('$query') && !template.includes('$goal')) return template;
+  return template.replace(/\$(query|goal)/g, (_, name) => (name === 'query' ? query : goal));
+}
+
+function substituteTemplate(val, query, goal) {
+  if (typeof val === 'string') return substituteString(val, query, goal);
+  if (Array.isArray(val)) return val.map(item => substituteTemplate(item, query, goal));
   if (val !== null && typeof val === 'object') {
     const out = {};
-    for (const [k, v] of Object.entries(val)) out[k] = substituteTemplate(v, query);
+    for (const [k, v] of Object.entries(val)) out[k] = substituteTemplate(v, query, goal);
     return out;
   }
   return val;
@@ -315,11 +318,11 @@ export function compileSpec(raw, { expectedId, allowCore = false } = {}) {
       }
       paramTemplate.push([k, v]);
     }
-    params = query => {
+    params = (query, goal = query) => {
       const out = {};
       for (const [k, v] of paramTemplate) {
         out[k] = typeof v === 'string'
-          ? (v.includes('$query') ? v.replaceAll('$query', () => query) : v)
+          ? substituteString(v, query, goal)
           : String(v);
       }
       return out;
@@ -328,7 +331,7 @@ export function compileSpec(raw, { expectedId, allowCore = false } = {}) {
     if (raw.request.params !== undefined) throw new TypeError('POST provider must not define request.params');
     if (raw.request.body === undefined) throw new TypeError('POST provider requires request.body');
     const bodyTemplate = cloneJsonTemplate(raw.request.body, 'request.body');
-    body = query => substituteTemplate(bodyTemplate, query);
+    body = (query, goal = query) => substituteTemplate(bodyTemplate, query, goal);
   }
 
   // Response contract

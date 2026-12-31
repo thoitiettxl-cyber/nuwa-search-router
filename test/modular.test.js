@@ -450,7 +450,7 @@ describe('Slice 2: Modular provider engine', () => {
     expect(res.errors.length).toBeGreaterThanOrEqual(8);
   });
 
-  test('multi-provider planExtras ranks by (hasKey DESC if >=1 keyed, price ASC, medianMs ASC, allowlistIndex ASC)', () => {
+  test('multi-provider planExtras ranks by (hasKey DESC if >=1 keyed, medianMs ASC, allowlistIndex ASC)', () => {
     const catalog = {
       'cheap-nokey': { id: 'cheap-nokey', role: 'specialist', capabilities: ['news'], price: 500, medianMs: 200 },
       'pricy-key': { id: 'pricy-key', role: 'specialist', capabilities: ['news'], price: 4000, medianMs: 1200 },
@@ -470,7 +470,7 @@ describe('Slice 2: Modular provider engine', () => {
     expect(rKey.decisions[0].provider).toBe('pricy-key');
     expect(rKey.backups.get('news')).toBeUndefined();
 
-    // 2. When no provider is keyed, falls back to cheapest
+    // 2. When no provider is keyed, falls back to fastest
     const rNoneKeyed = planExtras('deep', input, ['news'], sources, {}, {
       catalog,
       allowed: ['pricy-key', 'cheap-nokey'],
@@ -478,14 +478,14 @@ describe('Slice 2: Modular provider engine', () => {
     });
     expect(rNoneKeyed.decisions[0].provider).toBe('cheap-nokey');
 
-    // 3. Price ASC, then medianMs ASC
+    // 3. medianMs ASC, then allowlistIndex ASC (price is ignored)
     const rPriceLatency = planExtras('deep', input, ['news'], sources, {}, {
       catalog,
       allowed: ['pricy-key', 'cheap-slow', 'cheap-fast-a'],
       hasKey: () => true,
     });
     expect(rPriceLatency.decisions[0].provider).toBe('cheap-fast-a');
-    expect(rPriceLatency.backups.get('news')).toEqual(['cheap-slow', 'pricy-key']);
+    expect(rPriceLatency.backups.get('news')).toEqual(['pricy-key', 'cheap-slow']);
 
     // 4. Tie-break by allowlistIndex ASC (both orders)
     const rTieAB = planExtras('deep', input, ['news'], sources, {}, {
@@ -505,10 +505,12 @@ describe('Slice 2: Modular provider engine', () => {
     expect(rTieBA.backups.get('news')).toEqual(['cheap-fast-a']);
   });
 
-  test('opt-in primary chain failover (NUWA_SEARCH_PRIMARY) fails over on transient/quota/5xx, pre-skips missing_key, warns on 401/403, and never fails over on empty/budget/disabled', async () => {
-    expect([...FAILOVER_STATUSES]).toEqual(['http_402', 'http_429', 'timeout', 'transport', 'provider_error', 'invalid_response']);
+  test('opt-in primary chain failover (NUWA_SEARCH_PRIMARY) fails over on transient/quota/5xx/empty/cooldown, pre-skips missing_key, warns on 401/403, and never fails over on disabled', async () => {
+    expect([...FAILOVER_STATUSES]).toEqual(['http_402', 'http_429', 'timeout', 'transport', 'provider_error', 'invalid_response', 'cooldown', 'empty']);
     expect(isFailoverStatus('http_500')).toBe(true);
     expect(isFailoverStatus('http_503')).toBe(true);
+    expect(isFailoverStatus('cooldown')).toBe(true);
+    expect(isFailoverStatus('empty')).toBe(true);
     expect(isFailoverStatus('http_401')).toBe(false);
     expect(isFailoverStatus('http_403')).toBe(false);
 
@@ -571,6 +573,7 @@ describe('Slice 2: Modular provider engine', () => {
       ['provider_error', () => Response.json({ success: false })],
       ['invalid_response', () => Response.json({ wrong: true })],
       ['transport', () => { throw new TypeError('network down'); }],
+      ['empty', () => Response.json({ results: [] })],
     ];
 
     for (const [expectedStatus, makePrimary] of failoverCases) {
@@ -613,6 +616,36 @@ describe('Slice 2: Modular provider engine', () => {
       { id: 'fast-timeout', status: 'timeout', cost: 1000 },
       { id: 'backup-gen', status: 'ok', cost: 1500 },
     ]);
+
+    // Cooldown from Retry-After fails over with zero cost and no transport call
+    {
+      let parallelSends = 0;
+      let backupCalled = 0;
+      const call = liveClient(baseEnv, async url => {
+        if (url.hostname === 'api.parallel.ai') {
+          parallelSends++;
+          return new Response('rate limited', { status: 429, headers: { 'retry-after': '60' } });
+        }
+        if (url.hostname === 'backup.gen.example') {
+          backupCalled++;
+          return Response.json({
+            results: [{ url: 'https://backup.example/cooldown', title: 'Cooldown Backup', snippet: 'OK' }],
+          });
+        }
+        throw new Error('Unexpected host ' + url.hostname);
+      });
+      const warm = await route({ mode: 'fast', goals: [{ goal: 'Test cooldown warmup' }] }, call);
+      expect(warm.groups[0].status).toBe('ok');
+      const cooled = await route({ mode: 'fast', goals: [{ goal: 'Test cooldown failover' }] }, call);
+      expect(cooled.groups[0].status).toBe('ok');
+      expect(parallelSends).toBe(1);
+      expect(backupCalled).toBe(2);
+      expect(cooled.groups[0].calls).toEqual([
+        { id: 'parallel', status: 'cooldown', cost: 0 },
+        { id: 'backup-gen', status: 'ok', cost: 1500 },
+      ]);
+      expect(cooled.groups[0].sources[0].url).toBe('https://backup.example/cooldown');
+    }
 
     // Primary auth denials (http_401/http_403) MUST fail over AND emit explicit warnings
     for (const [expectedStatus, makePrimary] of [
@@ -663,8 +696,6 @@ describe('Slice 2: Modular provider engine', () => {
 
     // Non-failover statuses MUST NOT call backup-gen
     const noFailoverCases = [
-      ['empty', baseEnv, () => Response.json({ results: [] })],
-      ['budget', { ...baseEnv, NUWA_SEARCH_BUDGET_MICRO_USD: '500' }, () => { throw new Error('Should not send'); }],
       ['disabled', { ...baseEnv, NUWA_SEARCH_PROVIDERS: 'backup-gen' }, () => { throw new Error('Should not send'); }],
     ];
     for (const [expectedStatus, env, makePrimary] of noFailoverCases) {

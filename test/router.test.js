@@ -159,17 +159,18 @@ test('validate the whole request before sending the first goal; reject secrets, 
   }
 });
 
-test('real transport builder defaults to DENY; allowlist, missing keys and per-instance spend cannot be overridden by arguments', async () => {
-  for (const env of [keys, { ...settings, NUWA_SEARCH_PROVIDERS: 'exa' }, { ...settings, NUWA_SEARCH_BUDGET_MICRO_USD: '0' }, { ...settings, PARALLEL_API_KEY: '' }]) {
+test('real transport builder defaults to DENY; allowlist and missing keys cannot be overridden by arguments and budget does not gate calls', async () => {
+  for (const env of [keys, { ...settings, NUWA_SEARCH_PROVIDERS: 'exa' }, { ...settings, PARALLEL_API_KEY: '' }]) {
     const { groups: [g], estimatedMicroUSD } = await route({ ...request('fast','05'), budget: 9999 }, liveClient(env, unexpected));
     expect(g.status).toBe('failed');
     expect(estimatedMicroUSD).toBe(0);
   }
   let n = 0;
-  const call = liveClient({ ...settings, NUWA_SEARCH_BUDGET_MICRO_USD: '1000' }, async () => { n++; return parallel(); });
+  const call = liveClient({ ...settings, NUWA_SEARCH_BUDGET_MICRO_USD: '0' }, async () => { n++; return parallel(); });
   const results = await Promise.all([route(request('fast','02'),call),route(request('fast','03'),call)]);
-  expect(n).toBe(1);
-  expect(results.map(r => r.groups[0].calls[0].status)).toEqual(['ok','budget']);
+  expect(n).toBe(2);
+  expect(results.map(r => r.groups[0].calls[0].status)).toEqual(['ok','ok']);
+  expect(results.every(r => r.groups[0].status === 'ok')).toBe(true);
 });
 
 test('direct HTTP contract uses fixed endpoints and public fields only, no paid Exa summaries, redirects or extra context', async () => {
@@ -223,7 +224,9 @@ test('empty response, partial outage, HTTP denial and malformed classifier resul
     expect(g.calls.map(c => c.status)).toEqual(['ok',code]);
     expect(g.sources[0].url).toBe(sample.url);
     expect(estimatedMicroUSD).toBe(3753);
-    expect((await call('parallel','next')).status).toBe('budget');
+    const next = await call('parallel','next');
+    expect(next.status).toBe('ok');
+    expect(next.cost).toBe(registry.parallel.price);
   }
 });
 

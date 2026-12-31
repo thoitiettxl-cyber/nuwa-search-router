@@ -61,7 +61,7 @@ function fuse(responses, limit) {
   return { sources: sources.map(({ score, ...rest }) => rest), unique: items.size };
 }
 
-async function runPrimary(primaries, query, call, signal) {
+async function runPrimary(primaries, query, goal, call, signal) {
   const attempts = [];
   const warnings = [];
   const hasKey = typeof call.hasKey === 'function' ? call.hasKey : null;
@@ -74,7 +74,7 @@ async function runPrimary(primaries, query, call, signal) {
       continue;
     }
     signal?.throwIfAborted();
-    current = await call(id, query, signal);
+    current = await call(id, query, signal, goal);
     attempts.push(current);
     if (PRIMARY_AUTH_FAILOVER_STATUSES.has(current.status)) {
       warnings.push(`primary_auth_failed:${id}:${current.status}`);
@@ -86,7 +86,7 @@ async function runPrimary(primaries, query, call, signal) {
   return { primary: current, attempts, warnings };
 }
 
-async function runDecisionFailover(decision, initialResult, backupIds, tried, extraBudget, recovered, query, call, signal) {
+async function runDecisionFailover(decision, initialResult, backupIds, tried, recovered, query, goal, call, signal) {
   const reusable = recovered.find(res => call.catalog?.[res.id]?.capabilities?.includes(decision.intent));
   if (reusable) {
     return { final: reusable, attempts: [] };
@@ -94,22 +94,13 @@ async function runDecisionFailover(decision, initialResult, backupIds, tried, ex
   const attempts = [];
   let current = initialResult;
   while (isFailoverStatus(current.status)) {
-    const nextId = backupIds.find(id => {
-      if (tried.has(id)) return false;
-      const price = call.catalog?.[id]?.price ?? 0;
-      return price <= extraBudget.remaining;
-    });
+    const nextId = backupIds.find(id => !tried.has(id));
     if (!nextId) break;
     tried.add(nextId);
-    const reserved = call.catalog?.[nextId]?.price ?? 0;
-    extraBudget.remaining -= reserved;
     signal?.throwIfAborted();
-    current = await call(nextId, query, signal);
-    if (typeof current.cost === 'number' && current.cost < reserved) {
-      extraBudget.remaining += reserved - current.cost;
-    }
+    current = await call(nextId, query, signal, goal);
     attempts.push(current);
-    if (['ok', 'partial', 'empty'].includes(current.status)) {
+    if ((current.status === 'ok' || current.status === 'partial') && (current.hits?.length ?? 0) > 0) {
       recovered.push(current);
       break;
     }
@@ -119,9 +110,17 @@ async function runDecisionFailover(decision, initialResult, backupIds, tried, ex
 
 async function oneGoal(mode, input, call, signal) {
   const primaries = Array.isArray(call.primaries) && call.primaries.length ? call.primaries : ['parallel'];
+  const invoke = Object.assign(async (...args) => {
+    try {
+      return await call(...args);
+    } catch (error) {
+      if (signal?.aborted || error?.name === 'AbortError') throw error;
+      return { id: args[0], status: 'provider_error', cost: 0 };
+    }
+  }, call);
   const [{ primary, attempts: primaryCalls, warnings: primaryWarnings }, judge] = await Promise.all([
-    runPrimary(primaries, input.query, call, signal),
-    mode === 'fast' ? undefined : call('jev', input.goal, signal),
+    runPrimary(primaries, input.query, input.goal, invoke, signal),
+    mode === 'fast' ? undefined : invoke('jev', input.goal, signal, input.goal),
   ]);
   signal?.throwIfAborted();
   let merged = fuse([primary], 5);
@@ -136,12 +135,8 @@ async function oneGoal(mode, input, call, signal) {
       ? { catalog: call.catalog, allowed: call.allowed, hasKey: call.hasKey }
       : undefined;
     const { selected, decisions, backups } = planExtras(mode, input, intents, merged.sources, call.limits, planOptions);
-    if (!['ok', 'partial', 'empty'].includes(primary.status)) {
-      selected.clear();
-      for (const d of decisions) if (d.provider) d.skip = 'primary_unavailable';
-    }
     if (selected.size) {
-      const initialList = await Promise.all([...selected].map(id => call(id, input.query, signal)));
+      const initialList = await Promise.all([...selected].map(id => invoke(id, input.query, signal, input.goal)));
       signal?.throwIfAborted();
       const initialById = new Map(initialList.map(r => [r.id, r]));
       extraCalls = [...initialList];
@@ -151,9 +146,6 @@ async function oneGoal(mode, input, call, signal) {
 
       if (call.fallback === true) {
         const tried = new Set(selected);
-        const plannedCost = [...selected].reduce((sum, id) => sum + (call.catalog?.[id]?.price ?? 0), 0);
-        const maxExtra = call.limits?.microUSD ?? Infinity;
-        const extraBudget = { remaining: Math.max(0, maxExtra - plannedCost) };
         const recovered = [];
         for (const d of plannedDecisions) {
           const initialResult = initialById.get(d.provider);
@@ -163,10 +155,10 @@ async function oneGoal(mode, input, call, signal) {
             initialResult,
             backups.get(d.intent) ?? [],
             tried,
-            extraBudget,
             recovered,
             input.query,
-            call,
+            input.goal,
+            invoke,
             signal,
           );
           extraCalls.push(...attempts);
@@ -210,12 +202,15 @@ async function oneGoal(mode, input, call, signal) {
 
 export async function route(request, call, signal) {
   const { mode, goals } = validate(request);
-  const groups = [];
-  // Serialize goals for predictable budget order; overlap independent work inside each goal.
-  for (const goal of goals) {
+  const groups = await Promise.all(goals.map(async goal => {
     signal?.throwIfAborted();
-    groups.push(await oneGoal(mode, goal, call, signal));
-  }
+    try {
+      return await oneGoal(mode, goal, call, signal);
+    } catch (error) {
+      if (signal?.aborted || error?.name === 'AbortError') throw error;
+      return { status: 'failed', calls: [], evidence: [], sources: [], unique: 0 };
+    }
+  }));
   const estimatedMicroUSD = groups.reduce((sum, g) => g.calls.reduce((n, c) => n + c.cost, sum), 0);
   return { mode, estimatedMicroUSD, groups };
 }

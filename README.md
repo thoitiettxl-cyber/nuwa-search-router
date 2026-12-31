@@ -20,7 +20,7 @@ cd nuwa-search-router
 omp --no-extensions --extension "$PWD/index.js"
 ```
 
-**Provider requests are disabled by default.** The router requires an operator-supplied allowlist (`NUWA_SEARCH_PROVIDERS`), a positive budget (`NUWA_SEARCH_BUDGET_MICRO_USD`), and matching API key variables. Passing `--offline` disables all live requests.
+**Provider requests are disabled by default.** The router requires an operator-supplied allowlist (`NUWA_SEARCH_PROVIDERS`) and matching API key variables. Price is tracked only as an estimate and never gates or ranks providers. Passing `--offline` disables all live requests.
 
 ## Modular provider architecture
 
@@ -65,7 +65,7 @@ Providers are self-contained files loaded dynamically at startup — adding a ne
 }
 ```
 
-- `request.method`: `GET` (with `request.params` map supporting `$query`) or `POST` (with `request.body` JSON supporting recursive `$query` substitution).
+- `request.method`: `GET` (with `request.params` map supporting `$query` and `$goal`) or `POST` (with `request.body` JSON supporting recursive `$query` and `$goal` substitution). `$goal` carries the natural-language goal while `$query` carries the keyword query; a missing goal falls back to the query.
 - `request.auth`: `{ "type": "bearer" }` or `{ "type": "header", "name": "<Header-Name>" }`.
 - `response.okField` / `response.okValue`: optional envelope status check (for APIs returning errors inside HTTP 200 JSON, such as Jina `code: 200`).
 - `response.url` / `title` / `snippet`: dot-path string, `{ "path": "...", "join": " " }`, or fallback array of selectors.
@@ -105,29 +105,29 @@ Only enable providers authorized to receive public search text. Supply keys thro
 
 ```sh
 NUWA_SEARCH_PROVIDERS=parallel,jev,exa,exa-personal,keenable,context7,firecrawl-research,firecrawl-developer,youcom,serper,serper-news,serper-scholar,jina,searlo,searlo-scholar,treg,treg-news \
-NUWA_SEARCH_PRIMARY=parallel,serper,jina,searlo,treg \
+NUWA_SEARCH_PRIMARY=parallel,serper,jina,treg \
 NUWA_SEARCH_FALLBACK=1 \
-NUWA_SEARCH_BUDGET_MICRO_USD=50000 \
 omp --no-extensions --extension "$PWD/index.js"
 ```
 
 ### Environment controls
 
 - `NUWA_SEARCH_PROVIDERS`: comma-separated allowlist of enabled provider IDs.
-- `NUWA_SEARCH_BUDGET_MICRO_USD`: shared estimated budget per loaded client (positive safe integer). Prices in provider specs are estimates, not account balances.
+- `NUWA_SEARCH_BUDGET_MICRO_USD`: accepted for backward compatibility but no longer gates requests; `price` is reporting metadata only.
 - `NUWA_SEARCH_PROVIDER_DIRS`: optional colon-separated absolute directory paths containing external `<id>.json` provider specs.
-- `NUWA_SEARCH_PRIMARY`: optional comma-separated primary provider chain (default `parallel`). When multiple primaries are configured, failover activates automatically on transient/quota errors (`http_402`, `http_429`, `http_5xx`, `timeout`, `transport`, `provider_error`, `invalid_response`), pre-skips unkeyed primaries (`missing_key`) when a later keyed primary exists, and fails over on auth denials (`http_401`, `http_403`) while emitting explicit `warnings` (`primary_missing_key:<id>`, `primary_auth_failed:<id>:<status>`) alongside the failed attempt in `calls`. Never fails over on `disabled`, `budget`, or `empty`.
-- `NUWA_SEARCH_FALLBACK`: set to `1` to enable specialist failover across multiple allowed providers covering the same capability (e.g. `treg-news` -> `serper-news` -> `youcom`, `exa` -> `exa-personal`, `firecrawl-research` -> `serper-scholar` -> `searlo-scholar`). Disabled by default.
-- `NUWA_SEARCH_MAX_EXTRA_MICRO_USD`: maximum combined estimated specialist spend per goal (default 10,000, configurable up to 30,000 to provide 2-specialist `deep` failover headroom; Smart admission stays capped at 4,000 and Deep admission at 10,000).
+- `NUWA_SEARCH_PRIMARY`: optional comma-separated primary provider chain (default `parallel`). When multiple primaries are configured, failover activates automatically on transient/quota errors (`http_402`, `http_429`, `http_5xx`, `timeout`, `transport`, `provider_error`, `invalid_response`), empty results, and per-provider cooldowns; pre-skips unkeyed primaries (`missing_key`) when a later keyed primary exists, and fails over on auth denials (`http_401`, `http_403`) while emitting explicit `warnings` (`primary_missing_key:<id>`, `primary_auth_failed:<id>:<status>`) alongside the failed attempt in `calls`. A provider returning `Retry-After` on HTTP 429/503 is skipped with status `cooldown` and cost 0 until the cooldown expires. Never fails over on `disabled`.
+- `NUWA_SEARCH_FALLBACK`: set to `1` to enable specialist failover across multiple allowed providers covering the same capability (e.g. `youcom` -> `treg-news` -> `serper-news` in median-latency order, `exa` -> `exa-personal`, `firecrawl-research` -> `serper-scholar` -> `searlo-scholar`). Disabled by default.
+- `NUWA_SEARCH_MAX_EXTRA_MICRO_USD`: accepted for backward compatibility but no longer gates specialist selection.
 - `NUWA_SEARCH_MAX_EXTRA_MS`: maximum admitted specialist median latency and per-request timeout, up to 10,000 ms.
 
 ### Specialist selection order
 
-When multiple allowed specialists cover an intent, candidates within price and latency limits are ranked by:
+When multiple allowed specialists cover an intent, candidates within the latency limit are ranked by:
 1. Key availability (configured key preferred when at least one candidate has its key),
-2. Estimated `price` ascending,
-3. Historical `medianMs` ascending,
-4. Position in `NUWA_SEARCH_PROVIDERS` ascending.
+2. Historical `medianMs` ascending,
+3. Position in `NUWA_SEARCH_PROVIDERS` ascending.
+
+Price is not used for admission or ordering; `estimatedMicroUSD` remains an estimate only.
 
 ## Request examples
 
@@ -147,7 +147,7 @@ Each `goal` and optional `query` must be a public, single-line string of at most
 
 Returns `{ mode, estimatedMicroUSD, groups }`. Each group contains:
 
-- `status`: `ok`, `empty`, `partial`, `failed`, or `clarify`. A slot that recovers via configured failover resolves to `ok`, while every failed attempt remains visible in `calls` and `estimatedMicroUSD`.
+- `status`: `ok`, `empty`, `partial`, `failed`, or `clarify`. A slot that recovers via configured failover resolves to `ok`, while every failed attempt remains visible in `calls` and `estimatedMicroUSD`. Goals are processed concurrently and preserve input order; an unexpected error in one goal becomes a failed group without discarding other goals.
 - `calls`: every attempted provider `{ id, status, cost }`.
 - `warnings`: optional array present when primary chain pre-skipped an unkeyed primary (`primary_missing_key:<id>`) or failed over after an auth denial (`primary_auth_failed:<id>:<status>`).
 - `evidence`: inferred `intent`, heuristic gap `before` and `after`, selected `provider`, or `skip` reason.
@@ -162,7 +162,7 @@ bun run test
 On Nuwa (where standalone `bun` is not on `PATH`), run the offline test suite using OMP's embedded Bun runtime:
 
 ```sh
-BUN_BE_BUN=1 /usr/local/bin/omp test ./test/router.test.js ./test/adaptive.test.js ./test/modular.test.js ./test/vault-providers.test.js
+BUN_BE_BUN=1 /usr/local/bin/omp test ./test/router.test.js ./test/adaptive.test.js ./test/modular.test.js ./test/vault-providers.test.js ./test/provider-contract.test.js ./test/router-contract.test.js
 ```
 
-All tests run offline using recorded public captures and local transport fixtures (`test/router.test.js`, `test/adaptive.test.js`, `test/modular.test.js`, `test/vault-providers.test.js`). No credentials or network access are required.
+All tests run offline using recorded public captures and local transport fixtures (`test/router.test.js`, `test/adaptive.test.js`, `test/modular.test.js`, `test/vault-providers.test.js`, `test/provider-contract.test.js`, `test/router-contract.test.js`). No credentials or network access are required.

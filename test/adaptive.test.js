@@ -94,31 +94,45 @@ test('distinct repository roots avoid expansion; mirrors of one URL and issue pa
   expect(enough.estimatedMicroUSD).toBe(sparse.estimatedMicroUSD - 4000);
 });
 
-test('operator price and latency limits prevent all supplemental transport even when the model asks for more', async () => {
+test('operator latency limits skip supplemental transport; price caps no longer block it', async () => {
   const env = { NUWA_SEARCH_PROVIDERS:'parallel,jev,exa', NUWA_SEARCH_BUDGET_MICRO_USD:'50000', PARALLEL_API_KEY:'local', TYPESAFE_API_KEY:'local', EXA_API_KEY:'local' };
   const sample = rows.find(r => r.id === '06');
-  for (const [limits,reason] of [[{ NUWA_SEARCH_MAX_EXTRA_MICRO_USD:'3999' },'price_limit'], [{ NUWA_SEARCH_MAX_EXTRA_MS:'300' },'latency_limit'], [{ NUWA_SEARCH_MAX_EXTRA_MS:'NaN' },'latency_limit']]) {
-    const call = liveClient({ ...env, ...limits }, async url => {
-      if (url.hostname === 'api.parallel.ai') return Response.json({ results: sample.parallel.cli });
-      if (url.hostname === 'api.typesafe.ai') return Response.json(sample.jev);
-      throw new Error('Unexpected dispatch');
-    });
-    const { groups: [g] } = await route({ ...previous('smart','06'), limits:{ms:9000, microUSD:5000} },call);
-    expect(g.evidence[0].skip).toBe(reason);
+  const client = limits => liveClient({ ...env, ...limits }, async url => {
+    if (url.hostname === 'api.parallel.ai') return Response.json({ results: sample.parallel.cli });
+    if (url.hostname === 'api.typesafe.ai') return Response.json(sample.jev);
+    if (url.hostname === 'api.exa.ai') return Response.json({ results: [{ url: 'https://exa.example/hit', highlights: ['Extra'] }] });
+    throw new Error('Unexpected dispatch');
+  });
+  const priced = await route({ ...previous('smart','06'), limits:{ms:9000, microUSD:5000} }, client({ NUWA_SEARCH_MAX_EXTRA_MICRO_USD:'3999' }));
+  expect(priced.groups[0].evidence[0]).toMatchObject({ intent:'discovery', provider:'exa' });
+  expect(priced.groups[0].evidence[0].skip).toBeUndefined();
+  expect(priced.groups[0].calls.map(c => c.id)).toEqual(['parallel','jev','exa']);
+  expect(priced.groups[0].sources.some(s => s.url === 'https://exa.example/hit')).toBe(true);
+  for (const limits of [{ NUWA_SEARCH_MAX_EXTRA_MS:'300' }, { NUWA_SEARCH_MAX_EXTRA_MS:'NaN' }]) {
+    const { groups: [g] } = await route({ ...previous('smart','06'), limits:{ms:9000, microUSD:5000} }, client(limits));
+    expect(g.evidence[0].skip).toBe('latency_limit');
     expect(g.sources[0].url).toBe(sample.parallel.cli[0].url);
+    expect(g.calls.map(c => c.id)).toEqual(['parallel','jev']);
   }
 });
 
-test('Deep respects the cumulative per-goal supplement ceiling and skips slow providers', async () => {
+test('Deep respects the latency ceiling and no longer enforces a cumulative price ceiling', async () => {
   const responses = async id => id === 'jev' ? { id, status:'ok', scores:{ issues:.96, docs:.86, multiple:.95 }, cost:30 }
     : { id, status:'ok', cost:registry[id].price, hits:[{ url: id === 'firecrawl-developer' ? 'https://github.com/a/b/issues/42' : 'https://example.org/article' }] };
-  for (const [limits,skip] of [[{microUSD:8000},'price_limit'],[{ms:2000},'latency_limit']]) {
-    const { groups: [g] } = await route(request('deep','Find issue #42 and the API reference.'),Object.assign(responses,{limits}));
-    expect(g.evidence[0].after).toBeNull();
-    expect(g.evidence[1]).toMatchObject({ skip, after:'no_docs_candidate' });
-    expect(g.sources[0].url).toEndWith('/issues/42');
-    expect(g.calls.map(c=>c.id)).not.toContain('context7');
-  }
+  const client = limits => Object.assign((id) => responses(id), { limits });
+
+  const priced = await route(request('deep','Find issue #42 and the API reference.'), client({ microUSD:8000 }));
+  expect(priced.groups[0].evidence[0].after).toBeNull();
+  expect(priced.groups[0].evidence[1]).toMatchObject({ provider:'context7', after:'no_docs_candidate' });
+  expect(priced.groups[0].evidence[1].skip).toBeUndefined();
+  expect(priced.groups[0].calls.map(c => c.id)).toEqual(['parallel','jev','firecrawl-developer','context7']);
+  expect(priced.groups[0].sources.some(s => s.url.endsWith('/issues/42'))).toBe(true);
+
+  const slow = await route(request('deep','Find issue #42 and the API reference.'), client({ ms:2000 }));
+  expect(slow.groups[0].evidence[0].after).toBeNull();
+  expect(slow.groups[0].evidence[1]).toMatchObject({ skip:'latency_limit', after:'no_docs_candidate' });
+  expect(slow.groups[0].sources[0].url).toEndWith('/issues/42');
+  expect(slow.groups[0].calls.map(c => c.id)).not.toContain('context7');
 });
 
 test('a quoted phrase must be present in one source, not merely scattered query terms', async () => {
@@ -128,12 +142,18 @@ test('a quoted phrase must be present in one source, not merely scattered query 
   expect(r.groups[0].evidence[0]).toMatchObject({before:'quoted_text_unseen',after:null,provider:'keenable'});
 });
 
-test('a denied primary is not a coverage gap that may be routed elsewhere', async () => {
+test('a denied primary does not block specialists from covering the gap', async () => {
+  const seen = [];
   const r = await route(previous('smart','06'),async (id,text) => {
+    seen.push(id);
     if (id === 'parallel') return { id,status:'http_403',cost:1000 };
-    if (id !== 'jev') throw new Error('Unauthorized secondary query');
     return replay(id,text);
   });
-  expect(r.groups[0].status).toBe('failed');
-  expect(r.groups[0].evidence[0].skip).toBe('primary_unavailable');
+  const [g] = r.groups;
+  expect(g.status).toBe('partial');
+  expect(g.calls.map(c => `${c.id}:${c.status}`)).toEqual(['parallel:http_403','jev:ok','exa:ok']);
+  expect(g.evidence[0]).toMatchObject({ intent:'discovery', provider:'exa', after:null });
+  expect(g.evidence[0].skip).toBeUndefined();
+  expect(seen).toContain('exa');
+  expect(g.sources.length).toBeGreaterThan(0);
 });

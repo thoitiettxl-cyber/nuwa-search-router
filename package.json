@@ -1,8 +1,8 @@
 {
   "name": "nuwa-search-router",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "omp": { "extensions": ["./index.js"] },
-  "scripts": { "test": "bun test ./test/router.test.js ./test/adaptive.test.js ./test/modular.test.js ./test/vault-providers.test.js" }
+  "scripts": { "test": "bun test ./test/router.test.js ./test/adaptive.test.js ./test/modular.test.js ./test/vault-providers.test.js ./test/provider-contract.test.js ./test/router-contract.test.js" }
 }

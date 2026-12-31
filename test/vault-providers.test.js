@@ -359,7 +359,7 @@ test('routing integration: multi-primary failover from parallel (http_429) to se
   expect(group.sources.some(s => s.url === 'https://serper-fallback.example.com/1')).toBe(true);
 });
 
-test('routing integration: news specialist failover treg-news (http_429) -> serper-news (ok) before youcom', async () => {
+test('routing integration: news specialist ranks fastest youcom first, then fails over youcom (http_429) -> treg-news (http_429) -> serper-news (ok)', async () => {
   const env = {
     ...BUDGET,
     NUWA_SEARCH_PROVIDERS: 'parallel,jev,treg-news,serper-news,youcom',
@@ -381,6 +381,9 @@ test('routing integration: news specialist failover treg-news (http_429) -> serp
     if (href.includes('typesafe.ai')) {
       return jsonResponse(jevPayload({ news: 0.92 }));
     }
+    if (href === 'https://ydc-index.io/v1/search') {
+      return jsonResponse({ error: 'rate limited' }, 429);
+    }
     if (href === 'https://treg.to/call/treg.web.search.news:free') {
       return jsonResponse({ error: 'rate limited' }, 429);
     }
@@ -398,14 +401,13 @@ test('routing integration: news specialist failover treg-news (http_429) -> serp
   const group = out.groups[0];
   expect(group.status).toBe('ok');
   const ids = group.calls.map(c => `${c.id}:${c.status}`);
-  expect(ids).toContain('treg-news:http_429');
-  expect(ids).toContain('serper-news:ok');
+  expect(ids).toEqual(['parallel:empty', 'jev:ok', 'youcom:http_429', 'treg-news:http_429', 'serper-news:ok']);
   expect(group.evidence[0].provider).toBe('serper-news');
-  expect(called.some(u => u.includes('ydc-index.io'))).toBe(false);
+  expect(called.some(u => u.includes('ydc-index.io'))).toBe(true);
   expect(group.sources.some(s => s.url === 'https://news.example.com/serper-win')).toBe(true);
 });
 
-test('routing integration: discovery specialist failover exa (http_402) -> exa-personal (ok) respects NUWA_SEARCH_MAX_EXTRA_MICRO_USD', async () => {
+test('routing integration: discovery specialist failover exa (http_402) -> exa-personal (ok) is not capped by NUWA_SEARCH_MAX_EXTRA_MICRO_USD', async () => {
   const env = {
     ...BUDGET,
     NUWA_SEARCH_PROVIDERS: 'parallel,jev,exa,exa-personal',
@@ -450,16 +452,16 @@ test('routing integration: discovery specialist failover exa (http_402) -> exa-p
   expect(ids).toContain('exa-personal:ok');
   expect(group.sources.some(s => s.url === 'https://discover.example.com/exa-personal')).toBe(true);
 
-  // Tight cap (5,000 micro-USD) blocks second 4000 specialist call -> partial
+  // Even a zero cap no longer blocks the second 4000 specialist call
   const capped = await route(
     { mode: 'smart', goals: [{ goal: 'find obscure local-first sync engines' }] },
-    liveClient({ ...env, NUWA_SEARCH_MAX_EXTRA_MICRO_USD: '5000' }, makeTransport()),
+    liveClient({ ...env, NUWA_SEARCH_MAX_EXTRA_MICRO_USD: '0' }, makeTransport()),
   );
-  expect(capped.groups[0].status).toBe('partial');
-  expect(capped.groups[0].calls.map(c => `${c.id}:${c.status}`)).toEqual(['parallel:ok', 'jev:ok', 'exa:http_402']);
+  expect(capped.groups[0].status).toBe('ok');
+  expect(capped.groups[0].calls.map(c => `${c.id}:${c.status}`)).toEqual(['parallel:ok', 'jev:ok', 'exa:http_402', 'exa-personal:ok']);
+  expect(capped.groups[0].sources.some(s => s.url === 'https://discover.example.com/exa-personal')).toBe(true);
 
-  // Deep 2-specialist goal (context7=5000 + exa=4000 = 9000): default 10000 blocks exa-personal (4000),
-  // whereas NUWA_SEARCH_MAX_EXTRA_MICRO_USD=20000 permits failover while keeping Deep admission at 10000.
+  // Deep 2-specialist goal (context7=5000 + exa=4000 = 9000): failover to exa-personal runs with default or zero cap.
   const deepEnv = {
     ...env,
     NUWA_SEARCH_PROVIDERS: 'parallel,jev,context7,exa,exa-personal',
@@ -508,20 +510,17 @@ test('routing integration: discovery specialist failover exa (http_402) -> exa-p
     throw new Error(`Unexpected URL: ${url}`);
   };
 
-  const defaultDeep = await route(
-    { mode: 'deep', goals: [{ goal: 'compare local-first sync engines and their API docs' }] },
-    liveClient(deepEnv, makeDeepTransport()),
-  );
-  expect(defaultDeep.groups[0].status).toBe('partial');
-  expect(defaultDeep.groups[0].calls.map(c => `${c.id}:${c.status}`)).not.toContain('exa-personal:ok');
-
-  const raisedDeep = await route(
-    { mode: 'deep', goals: [{ goal: 'compare local-first sync engines and their API docs' }] },
-    liveClient({ ...deepEnv, NUWA_SEARCH_MAX_EXTRA_MICRO_USD: '20000' }, makeDeepTransport()),
-  );
-  expect(raisedDeep.groups[0].status).toBe('ok');
-  expect(raisedDeep.groups[0].calls.map(c => `${c.id}:${c.status}`)).toContain('exa:http_429');
-  expect(raisedDeep.groups[0].calls.map(c => `${c.id}:${c.status}`)).toContain('exa-personal:ok');
+  for (const env of [deepEnv, { ...deepEnv, NUWA_SEARCH_MAX_EXTRA_MICRO_USD: '0' }]) {
+    const deep = await route(
+      { mode: 'deep', goals: [{ goal: 'compare local-first sync engines and their API docs' }] },
+      liveClient(env, makeDeepTransport()),
+    );
+    expect(deep.groups[0].status).toBe('ok');
+    const ids = deep.groups[0].calls.map(c => `${c.id}:${c.status}`);
+    expect(ids).toContain('exa:http_429');
+    expect(ids).toContain('exa-personal:ok');
+    expect(deep.groups[0].sources.some(s => s.url === 'https://github.com/org/sync-engine-b')).toBe(true);
+  }
 });
 
 test('routing integration: papers specialist failover firecrawl-research (http_503) -> serper-scholar (ok)', async () => {

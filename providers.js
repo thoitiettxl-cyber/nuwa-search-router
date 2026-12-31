@@ -100,16 +100,13 @@ export function liveClient(env = {}, send = fetch) {
   const primaries = Object.freeze(parsedPrimaries.length ? [...new Set(parsedPrimaries)] : ['parallel']);
   const fallback = env.NUWA_SEARCH_FALLBACK === '1';
 
-  let remaining = Number(env.NUWA_SEARCH_BUDGET_MICRO_USD);
-  if (!Number.isSafeInteger(remaining) || remaining <= 0) remaining = 0;
-  const enabled = remaining > 0 && !process.argv.includes('--offline');
+  const enabled = !process.argv.includes('--offline');
   const cap = (value, def, max = def) => {
     if (value === undefined) return def;
     const n = Number(value);
     return Number.isSafeInteger(n) && n >= 0 ? Math.min(n, max) : 0;
   };
   const limits = Object.freeze({
-    microUSD: cap(env.NUWA_SEARCH_MAX_EXTRA_MICRO_USD, 10000, 30000),
     ms: cap(env.NUWA_SEARCH_MAX_EXTRA_MS, 10000),
   });
 
@@ -119,15 +116,34 @@ export function liveClient(env = {}, send = fetch) {
     if (typeof val === 'string' && val.length > 0) keys.set(provider.key, val);
   }
   const hasKey = id => Boolean(Object.hasOwn(catalog, id) && keys.has(catalog[id].key));
+  const cooldowns = new Map();
+  const parseRetryAfterMs = (value, now = Date.now()) => {
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    let ms;
+    if (/^\d+$/.test(trimmed)) {
+      ms = Number(trimmed) * 1000;
+    } else {
+      const at = Date.parse(trimmed);
+      if (Number.isNaN(at)) return null;
+      ms = Math.max(0, at - now);
+    }
+    if (!Number.isFinite(ms) || ms <= 0) return null;
+    return Math.min(ms, 24 * 60 * 60 * 1000);
+  };
 
-  const call = async (id, text, signal) => {
+  const call = async (id, text, signal, goal) => {
     signal?.throwIfAborted();
     const provider = Object.hasOwn(catalog, id) ? catalog[id] : undefined;
     const fail = (status, cost = 0) => ({ id, status, cost });
     if (!enabled || !provider || !allow.has(id)) return fail('disabled');
     const key = keys.get(provider.key);
     if (!key) return fail('missing_key');
-    if (provider.price > remaining) return fail('budget');
+    const cooldownUntil = cooldowns.get(id);
+    if (cooldownUntil !== undefined) {
+      if (cooldownUntil > Date.now()) return fail('cooldown');
+      cooldowns.delete(id);
+    }
     const url = new URL(provider.url);
     const headers = Object.assign({}, provider.headers);
     if (provider.auth?.type === 'header') {
@@ -147,21 +163,25 @@ export function liveClient(env = {}, send = fetch) {
       signal: AbortSignal.timeout(timeout),
     };
     if (signal) opts.signal = AbortSignal.any([signal, opts.signal]);
+    const effectiveGoal = goal ?? text;
     if (provider.params) {
-      for (const [k, v] of Object.entries(provider.params(text))) {
+      for (const [k, v] of Object.entries(provider.params(text, effectiveGoal))) {
         url.searchParams.set(k, String(v));
       }
     } else {
       opts.method = 'POST';
-      opts.body = JSON.stringify(provider.body(text));
+      opts.body = JSON.stringify(provider.body(text, effectiveGoal));
       headers['content-type'] = 'application/json';
     }
-    // Never refund an unresolved dispatch or retry an uncertain charge.
-    remaining -= provider.price;
     let response;
     try {
       response = await send(url, opts);
       if (!response.ok) {
+        if (response.status === 429 || response.status === 503) {
+          const now = Date.now();
+          const retryMs = parseRetryAfterMs(response.headers?.get?.('retry-after'), now);
+          if (retryMs !== null) cooldowns.set(id, Math.max(cooldowns.get(id) ?? 0, now + retryMs));
+        }
         await response.body?.cancel();
         return fail('http_' + response.status, provider.price);
       }
@@ -172,17 +192,16 @@ export function liveClient(env = {}, send = fetch) {
       const value = provider.read(data);
       if (provider.role === 'classifier') {
         const cost = Math.ceil(value.tokens * 42 / 1000);
-        remaining += provider.price - cost;
         return { id, status: 'ok', cost, scores: value.scores };
       }
       const hits = value.slice(0, 5);
-      return { id, status: data.partial ? 'partial' : hits.length ? 'ok' : 'empty', cost: provider.price, hits };
+      return { id, status: !hits.length ? 'empty' : data.partial ? 'partial' : 'ok', cost: provider.price, hits };
     } catch (error) {
       signal?.throwIfAborted();
       if (opts.signal.aborted) return fail('timeout', provider.price);
       if (error instanceof SyntaxError || (response && error instanceof TypeError)) return fail('invalid_response', provider.price);
       if (error instanceof TypeError || error?.code) return fail('transport', provider.price);
-      throw error;
+      return fail('provider_error', provider.price);
     }
   };
   return Object.assign(call, { limits, catalog, allowed, primaries, fallback, hasKey, catalogErrors });

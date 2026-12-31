@@ -12,6 +12,8 @@ export const FAILOVER_STATUSES = Object.freeze(new Set([
   'transport',
   'provider_error',
   'invalid_response',
+  'cooldown',
+  'empty',
 ]));
 
 export const PRIMARY_AUTH_FAILOVER_STATUSES = Object.freeze(new Set([
@@ -98,13 +100,12 @@ export function gap(intent, { goal, query }, sources) {
 }
 
 const modes = {
-  smart: { microUSD: 4000, medianMs: 1000 },
-  deep: { microUSD: 10000, medianMs: 5000 },
+  smart: { medianMs: 1000 },
+  deep: { medianMs: 5000 },
 };
 
 export function planExtras(mode, input, intents, sources, limits = {}, options = {}) {
   const policy = modes[mode];
-  let budget = Math.min(policy.microUSD, limits.microUSD ?? Infinity);
   const maxMedian = Math.min(policy.medianMs, limits.ms ?? Infinity);
   const useCatalog = Boolean(options?.catalog && Array.isArray(options?.allowed));
   const catalog = useCatalog ? options.catalog : registry;
@@ -125,9 +126,7 @@ export function planExtras(mode, input, intents, sources, limits = {}, options =
     if (mode === 'smart' && intent !== 'discovery') return { ...decision, skip: 'deep_only' };
     const candidates = pool.filter(id => catalog[id].capabilities.includes(intent));
     if (!candidates.length) return { ...decision, skip: 'unsupported' };
-    const affordable = candidates.filter(id => catalog[id].price <= budget || selected.has(id));
-    if (!affordable.length) return { ...decision, skip: 'price_limit' };
-    const fastEnough = affordable.filter(id => catalog[id].medianMs <= maxMedian);
+    const fastEnough = candidates.filter(id => catalog[id].medianMs <= maxMedian);
     if (!fastEnough.length) return { ...decision, skip: 'latency_limit' };
 
     const anyKeyed = hasKey ? fastEnough.some(id => hasKey(id)) : false;
@@ -137,7 +136,6 @@ export function planExtras(mode, input, intents, sources, limits = {}, options =
         if (keyDiff) return keyDiff;
       }
       return (
-        catalog[a].price - catalog[b].price ||
         catalog[a].medianMs - catalog[b].medianMs ||
         (allowIndex.get(a) ?? Infinity) - (allowIndex.get(b) ?? Infinity)
       );
@@ -145,7 +143,6 @@ export function planExtras(mode, input, intents, sources, limits = {}, options =
 
     const provider = ranked[0];
     const { price, medianMs } = catalog[provider];
-    if (!selected.has(provider)) budget -= price;
     selected.add(provider);
 
     const backupIds = ranked.slice(1).filter(id => !hasKey || hasKey(id));
